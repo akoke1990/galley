@@ -75,5 +75,17 @@ describe('access', () => {
     for (const p of ['review.decide', 'review.request', 'email.deploy'] as const) expect(code(() => authorize(actor({ via: 'agent', role: 'super_admin', scopes: ['emails:write'] }), p, 'emails:write'))).toBe('INSUFFICIENT_SCOPE');
   });
 });
+describe('naming and moving modules', () => {
+  const ids = (r: ReturnType<typeof run>) => r.doc.modules.map((m) => m.id);
+  it('a new module can take a chosen unused id', () => {
+    expect(ids(run({ op: 'add_module', key: 'hero', moduleId: 9, beforeModuleId: 1 }))).toEqual([9, 1, 2]);
+    for (const moduleId of [1, 5000]) expect(() => run({ op: 'add_module', key: 'hero', moduleId })).toThrow(GalleyError);
+  });
+  it('moves one module, and never past a header or footer', () => {
+    const two: Op = { op: 'add_module', key: 'hero' };
+    expect(ids(run(two))).toEqual([1, 3, 2]); expect(ids(run(two, { op: 'move_module', moduleId: 3, beforeModuleId: 1 }))).toEqual([3, 1, 2]); expect(ids(run(two, { op: 'move_module', moduleId: 1 }))).toEqual([3, 1, 2]);
+    expect(rules(run({ op: 'move_module', moduleId: 2, beforeModuleId: 1 }))).toEqual(['LOCKED_CONTENT/locked']); expect(() => run({ op: 'move_module', moduleId: 1, beforeModuleId: 8 })).toThrow(GalleyError);
+  });
+});
 it('contrast matches WCAG reference values', () => { expect(contrast('#000', '#fff')).toBeCloseTo(21, 5); expect(contrast('#767676', '#ffffff')).toBeGreaterThan(4.5); expect(contrast('#777777', '#ffffff')).toBeLessThan(4.5); });
 it('voice notes', () => expect(evaluateVoice('WOWEE!! We utilize it!', brand).map((n) => n.rule).sort()).toEqual(['voice-caps', 'voice-exclamation', 'voice-preferred-term']));

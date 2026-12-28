@@ -2,12 +2,12 @@ import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { ElementPatch, enumerateVariants } from '@galley/ast';
 import { GalleyError, QA_RULES, authorize, moduleLifecycleIssues, type Actor } from '@galley/governance';
-import { readBrief, writeCopy, LlmError, MAX_BRIEF_CHARS, type DraftResult } from '@galley/ai';
+import { readBrief, writeCopy, MAX_BRIEF_CHARS, type DraftResult } from '@galley/ai';
 import { t } from '../db/index.js';
 import { audit } from '../services/audit.js';
 import { ClientOp, renderOptions, type EmailRow } from '../services/documents.js';
 import { currentReview } from '../services/reviews.js';
-import { llmConfig } from '../services/settings.js';
+import { llmConfig, modelErrors as run } from '../services/settings.js';
 import type { App, Services } from '../server.js';
 import { compileVariants } from '@galley/compiler';
 
@@ -32,7 +32,7 @@ export function emailRoutes(app: App, s: Services) {
     const [qa] = await d.db.select().from(t.qaReports).where(eq(t.qaReports.emailId, row.id)).orderBy(desc(t.qaReports.createdAt)).limit(1);
     return { data: { ...brief(row), doc: row.doc, project: row.project, brief: row.brief, library: { id: ctx.row.id, key: ctx.row.key, name: ctx.row.name }, tracking: ctx.library.tracking, variants: enumerateVariants(row.doc), review, qa: qa ? { ...qa.report, stale: qa.contentHash !== row.contentHash } : null, module_updates: moduleLifecycleIssues(row.doc, ctx) } };
   });
-  app.patch('/v1/emails/:id/content', { schema: { tags, summary: 'Edit content', description: 'Applies operations in order. Returns 200 when anything was applied, with refused parts under `declined`. Returns 403 with `GUARDRAIL_VIOLATION` or `LOCKED_CONTENT` when nothing could be applied, and 409 when `save_version` is stale.', params: Id, body: z.object({ save_version: z.number().int().optional(), ops: z.array(ClientOp).min(1).max(200), reason: z.string().max(300).optional() }).strict() } }, async (req) => write(await docs.write(await s.actor(req), req.params.id, { ops: req.body.ops, saveVersion: req.body.save_version, reason: req.body.reason })));
+  app.patch('/v1/emails/:id/content', { schema: { tags, summary: 'Edit content', description: 'Applies operations in order. Returns 200 when anything was applied, with refused parts under `declined`. Returns 403 with `GUARDRAIL_VIOLATION` or `LOCKED_CONTENT` when nothing could be applied, and 409 when `save_version` is stale.', params: Id, body: z.object({ save_version: z.number().int().optional(), ops: z.array(ClientOp).min(1).max(200), reason: z.string().max(300).optional(), proposal: z.string().max(20_000).optional().describe('The `proposal` value from an AI endpoint, when these operations are the ones you accept from it') }).strict() } }, async (req) => write(await docs.write(await s.actor(req), req.params.id, { ops: req.body.ops, saveVersion: req.body.save_version, reason: req.body.reason, proposal: req.body.proposal })));
   app.patch('/v1/emails/:id', { schema: { tags, summary: 'Rename, tag or archive', params: Id, body: z.object({ name: z.string().min(1).max(255), tags: z.array(z.string()), project: z.string().nullable(), archived: z.boolean() }).partial().strict() } }, async (req) => {
     const actor = await s.actor(req); authorize(actor, 'email.edit', 'emails:write');
     const { row, ctx } = await docs.read({ ...actor, scopes: [...actor.scopes, 'emails:read'] }, req.params.id), bad = req.body.tags?.find((x) => !ctx.library.tags.includes(x));
@@ -75,10 +75,9 @@ export function emailRoutes(app: App, s: Services) {
 
   // ---------- AI ----------
   const ai = ['AI drafting'];
-  const run = async <T>(f: () => Promise<T>) => f().catch((e: unknown) => { if (e instanceof LlmError) throw new GalleyError('UPSTREAM', e.message, { provider: e.provider }); if (e instanceof z.ZodError) throw new GalleyError('UPSTREAM', 'The model returned an unexpected shape. Try again.'); throw e; });
   /** Model output is replayed through the normal write path, as the signed-in person, with the same checks as a hand edit. */
   const apply = async (actor: Actor, row: EmailRow, r: DraftResult, reason: string) => {
-    const w = r.ops.length ? await docs.write(actor, row.id, { ops: r.ops, saveVersion: row.saveVersion, reason }) : { email: row, applied: [], declined: [] };
+    const w = r.ops.length ? await docs.write(actor, row.id, { ops: r.ops, saveVersion: row.saveVersion, reason, ai: { how: 'generated', provider: r.provider, model: r.model } }) : { email: row, applied: [], declined: [] };
     await d.db.transaction((tx) => audit(tx, actor, 'ai.generated', { type: 'email', id: row.id }, { reason, provider: r.provider, model: r.model, rounds: r.rounds.map((x) => ({ attempted: x.attempted, accepted: x.accepted, declined: x.declined.map((y) => ({ rule: y.rule, message: y.message })) })), unresolved: r.unresolved.length, contentHash: w.email.contentHash }));
     return { data: { email: { ...brief(w.email), doc: w.email.doc }, applied: w.applied, declined: r.unresolved, rounds: r.rounds } };
   };

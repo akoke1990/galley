@@ -44,8 +44,8 @@ export const QA_RULES: Record<string, { category: QaCategory; severity: Severity
   'unsubscribe-missing': { category: 'deliverability', severity: 'block', title: 'Unsubscribe link and postal address' },
 };
 export const GMAIL_CLIP_BYTES = 102 * 1024;
-const VAGUE = /^(?:click(?: here)?|here|read more|learn more|more|more info|this|link|go|tap here|details|continue|see more|find out more)[\s.!>›»→]*$/i;
-const BULLET = /^\s*(?:[•·▪◦‣●*–—-]|\d{1,2}[.)])\s+\S/;
+export const VAGUE = /^(?:click(?: here)?|here|read more|learn more|more|more info|this|link|go|tap here|details|continue|see more|find out more)[\s.!>›»→]*$/i;
+export const BULLET = /^\s*(?:[•·▪◦‣●*–—-]|\d{1,2}[.)])\s+\S/;
 const PLACEHOLDER = /lorem ipsum|\bTBD\b|\bTODO\b|\[(?:insert|placeholder|name|copy|headline)[^\]]*\]|\bXX+\b|your (?:headline|copy|text) here/i;
 const SPAM = ['act now', 'free money', 'risk-free', 'guaranteed returns', '100% free', 'no obligation', 'winner', 'urgent', 'limited time only', 'cash bonus', 'double your'];
 

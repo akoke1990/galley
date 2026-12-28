@@ -115,3 +115,17 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | Bynder, WebDAM | | Not built. They would implement `AssetConnector` | |
 | Movable Ink, GenStudio, RSS | | Not built | |
 | Real device and client renders | | Not built. Needs a vendor such as Litmus or Email on Acid | |
+
+## AI that Galley adds
+
+Tested with the built-in sample writer and a local stand-in for a model. No live provider was called. See [AI.md](AI.md).
+
+| Capability | Galley | Status | Test |
+|---|---|---|---|
+| Suggest edits from an instruction, checked by the rules and of which a person accepts any part, in one save | `packages/ai/src/propose.ts`, `routes/ai.ts` | API built, no screens yet | `suggest.test.ts`, `apps/api/test/ai.test.ts` |
+| Signed proposals, and an audit label a client can't forge | `services/proposals.ts` | Built. A reworded suggestion counts as the person's edit | `ai.test.ts` |
+| Suggest fixes for quality issues, confirmed by the same checks | `fix.ts` | API built, no screens yet | `suggest.test.ts`, `ai.test.ts` |
+| Copy for every audience, with new and missing facts flagged | `audiences.ts`, `facts.ts` | API built, no screens yet | `suggest.test.ts`, `ai.test.ts` |
+| Compliance pre-review with verified quotes | `review.ts` | API built, no screens yet. Advice only | `suggest.test.ts`, `ai.test.ts` |
+| Brand Book changes from a guideline file | `guidelines.ts` | API built, no screens yet | `suggest.test.ts`, `ai.test.ts` |
+| Which rules refuse the most, by library and source | `services/insights.ts` | API built, no screens yet | `ai.test.ts` |
