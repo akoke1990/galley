@@ -126,12 +126,15 @@ Everything that talks to a vendor ran against a local stand-in only. See [SIGNAT
 | Capability | Galley | Status | Test |
 |---|---|---|---|
 | Signature as a kind of document: brand rules, locks, checks, approvals, history | `compiler/signature.ts`, `services/signatures.ts` | Built | `compiler/test/signature.test.ts`, `apps/api/test/signatures.test.ts`, `signatures.spec.ts` |
-| People apart from accounts, from HR, SCIM, CSV or by hand, with a preview | `services/employees.ts`, `people-plan.ts` | Built | `signatures.test.ts`, `scim-work.test.ts`, `admin.spec.ts` |
+| People apart from accounts, from several sources with a fixed order of precedence, and a preview | `services/employees.ts`, `people-plan.ts` | Built | `signatures.test.ts`, `scim-work.test.ts`, `admin.spec.ts` |
 | BambooHR, read only, fixed list of work fields | `connectors/people.ts` | Sandbox | `connectors/test/signatures.test.ts` |
+| Google Workspace directory and Microsoft Entra ID, read only, fixed list of work fields | `connectors/directories.ts` | Sandbox | `connectors/test/signatures.test.ts` |
+| Mail system per person: by hand, by rule or from the source | `people-plan.ts` | Built | `signatures.test.ts`, `admin.spec.ts` |
+| One rollout for Gmail and Outlook, with a pilot in each | `services/rollouts.ts` | Built | `signatures.test.ts`, `admin.spec.ts` |
 | Ordered rules, first match wins, with people left out listed | `services/signatures.ts` | Built | `signatures.test.ts`, `admin.spec.ts` |
 | Personal page: copy, download, permitted corrections | `app/my-signature` | Built | `signatures.test.ts`, `admin.spec.ts` |
-| Gmail: pilot first, results per person, retry, restore, look for changes | `services/rollouts.ts`, `connectors/gmail.ts` | Sandbox | `signatures.test.ts`, `admin.spec.ts` |
-| Outlook add-in and its manifest | `services/outlook.ts` | Built from documentation. Never loaded in Outlook | `signatures.test.ts` |
+| Gmail: results per person, retry, restore, look for changes | `services/rollouts.ts`, `connectors/gmail.ts` | Sandbox | `signatures.test.ts`, `admin.spec.ts` |
+| Outlook add-in: sign-in, script, manifest, last fetched | `services/outlook.ts`, `outlook-script.ts` | Sandbox. Never loaded in a real Outlook | `signatures.test.ts`, `admin.spec.ts` |
 | Adding signatures to mail in transit | | Not built, on purpose | |
 
 ## AI that Galley adds

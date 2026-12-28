@@ -117,7 +117,7 @@ Super admins set these up under **Sign-in**: OpenID Connect sign-in, company gro
 
 ## Email signatures
 
-Design a signature, flip it through real people's details, have it approved and roll it out: by copy and paste, into Gmail, or with an Outlook add-in. People come from an HR system, your directory or a file, and do not become Galley users. Tested with local stand-ins, not yet with a live Google, Microsoft or BambooHR account. Setup and privacy are in [docs/SIGNATURES.md](docs/SIGNATURES.md).
+Design a signature, flip it through real people's details, have it approved and roll it out to Gmail and Outlook together, or let people copy it. A company can use Google, Microsoft 365 or both. People come from an HR system, Google Workspace, Microsoft Entra ID, SCIM or a file, and do not become Galley users. Tested with local stand-ins, not yet with a live Google, Microsoft or BambooHR account. Setup and privacy are in [docs/SIGNATURES.md](docs/SIGNATURES.md).
 
 ## Connect a real platform
 
