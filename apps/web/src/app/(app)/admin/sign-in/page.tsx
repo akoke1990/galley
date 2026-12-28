@@ -7,7 +7,8 @@ export default function SignIn() {
   const sso = useData<Sso>('/v1/settings/sso'), libs = useData<LibraryBrief[]>('/v1/libraries').data, tokens = useData<Token[]>('/v1/settings/scim/tokens'), groups = useData<Group[]>('/v1/settings/scim/groups');
   if (!sso.data || !libs || !tokens.data) return <Page title="Sign-in"><Loading error={sso.error ?? tokens.error} /></Page>;
   const c = sso.data, save = sso.setData;
-  return <Page title="Sign-in" lead="Let people use their work account, and let your company directory decide who gets in and what they can do."><Status c={c} save={save} /><Service key={`s${c.updated_at}`} c={c} save={save} /><Access key={`a${c.updated_at}`} c={c} save={save} libs={libs} groups={groups.data ?? []} /><Directory c={c} tokens={tokens.data} groups={groups.data ?? []} reload={tokens.reload} /></Page>;
+  // Each form starts over only when its own saved values change, so saving one never drops what is being typed in the other.
+  return <Page title="Sign-in" lead="Let people use their work account, and let your company directory decide who gets in and what they can do."><Status c={c} save={save} /><Service key={JSON.stringify([c.issuer, c.client_id, c.has_client_secret, c.domains])} c={c} save={save} /><Access key={JSON.stringify([c.group_map, c.create_people, c.default_role, c.default_library_ids, c.groups_claim])} c={c} save={save} libs={libs} groups={groups.data ?? []} /><Directory c={c} tokens={tokens.data} groups={groups.data ?? []} reload={tokens.reload} /></Page>;
 }
 type P = { c: Sso; save: (s: Sso) => void };
 /** An address to paste into another product. */

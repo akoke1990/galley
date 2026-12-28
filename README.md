@@ -8,7 +8,7 @@ Every edit goes through the same check on the server, whoever makes it: a market
 
 | | |
 |---|---|
-| ![AI suggestions on the page, with a missing date flagged](docs/images/ask.png) | **Ask Galley for a change.** Suggestions appear on the page, struck out and written in like a proofreader's marks. If one adds or loses a price, date or claim, it waits until you have read it. |
+| ![AI suggestions on the page, with a missing date flagged](docs/images/ask.png) | **Ask Galley for a change.** Suggestions appear on the page, struck out and written in like a proofreader's marks. If one adds or loses a price, date or claim, it is flagged and left out until you choose it. |
 | ![A refused color with the allowed ones beside it](docs/images/refused.png) | **Rules that help.** Break one and the allowed choices open where you are working. One click fixes it. |
 | ![One email turned into its High Net Worth version, differences numbered](docs/images/audiences.png) | **One email, every audience.** Turn one page into each version and see only what differs. |
 | ![Risky wording highlighted before legal review](docs/images/advice.png) | **Advice before review.** Finds wording a legal reviewer may question, with the exact quote. Advice only: it never approves or blocks. |
@@ -21,6 +21,7 @@ Galley is an independent project. It is not affiliated with Stensul and shares n
 You need [Node 22+](https://nodejs.org), [pnpm](https://pnpm.io/installation) and Docker with Compose.
 
 ```sh
+git clone https://github.com/akoke1990/galley.git && cd galley
 pnpm install && pnpm dev
 ```
 

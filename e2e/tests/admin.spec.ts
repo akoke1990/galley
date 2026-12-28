@@ -19,6 +19,11 @@ test('work accounts can be required, and a super admin still has a way in', asyn
   } finally { await a.getByRole('button', { name: 'Stop requiring it' }).click(); await expect(a.getByRole('button', { name: 'Require work accounts' })).toBeVisible(); await c.close(); }
   await p.close().catch(() => undefined);
 });
+test('saving one part of the sign-in settings keeps unsaved work in another', async ({ as }) => {
+  const a = await as('admin'); await a.goto('/admin/sign-in'); await a.getByRole('button', { name: 'Add group' }).click(); const last = a.getByLabel('Group name or ID').last(); await last.fill('Interns');
+  const domains = a.getByLabel('Your email domains'); await domains.fill('acme.example, acme.test'); await a.getByRole('button', { name: 'Save service' }).click(); await expect(a.getByText('Sign-in service saved.')).toBeVisible(); await expect(last).toHaveValue('Interns');
+  await domains.fill('acme.example'); await a.getByRole('button', { name: 'Save service' }).click(); await expect(domains).toHaveValue('acme.example'); await expect(last).toHaveValue('Interns');
+});
 test('a sign-in that fails says why', async ({ page }) => { await page.goto('/login?sso_error=no_account'); await expect(page.getByRole('alert').filter({ hasText: 'You do not have a Galley account yet' })).toBeVisible(); await clean(page); });
 test('a directory token is shown once, works, and stops when revoked', async ({ as }) => {
   const a = await as('admin'); await a.goto('/admin/sign-in'); a.on('dialog', (d) => void d.accept()); await a.getByLabel('Token name').fill('Browser test'); await a.getByRole('button', { name: 'Create token' }).click();
