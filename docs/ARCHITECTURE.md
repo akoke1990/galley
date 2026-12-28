@@ -29,7 +29,7 @@ Galley is a governed creation platform for email and landing pages. People, AI a
 
 `apps/web/src/ui/kit.tsx` is the only place screens take controls from. Dialogs, lists, menus, tips, messages and toggle groups are built on [`@base-ui/react`](https://base-ui.com) (MIT), which handles focus, keys, screen reader roles and positioning. It has no look of its own, so the styling stays in `kit.tsx`, `layers.tsx` and `select.tsx`. It brings in `@floating-ui` for positioning, also MIT.
 
-In the campaign workspace nothing may lie over the page. The toolbar and Ask bar are docked, and section actions stand beside the page. `interface.spec.ts` checks this at three widths. Heights are measured, because fonts and long names change them.
+In the campaign workspace no permanent toolbar covers the page. The toolbar and Ask bar are docked, and section actions stand beside the page or, on a phone, fold into one button on its edge. What belongs to a selection still opens next to it: the choices after a refusal, a suggested change and, on narrow screens, text formatting. `interface.spec.ts` checks this at three widths. Heights are measured, because fonts and long names change them.
 
 ## Document
 

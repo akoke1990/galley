@@ -10,6 +10,17 @@ test('a list works from the keyboard, and gives focus back', async ({ as }) => {
   await box.focus(); await p.keyboard.press('Enter'); const list = p.getByRole('listbox'); await expect(list).toBeVisible(); await axe(p, 'list open'); await p.keyboard.type('Ret'); await p.keyboard.press('Enter'); await expect(list).toBeHidden(); await expect(box).toContainText('Retail Banking'); await expect(box).toBeFocused();
   await p.keyboard.press('Enter'); await expect(list).toBeVisible(); await p.keyboard.press('Escape'); await expect(list).toBeHidden(); await expect(box).toContainText('Retail Banking'); await expect(box).toBeFocused();
 });
+test('a long list can be narrowed by typing, also on a phone', async ({ as }) => {
+  const p = await as('admin'); for (const width of [1440, 390]) {
+    await p.setViewportSize({ width, height: 844 }); await p.goto('/audit'); const box = p.getByRole('combobox', { name: 'Show' }); await expect(box).toBeVisible(); await box.focus(); await p.keyboard.press('Enter'); const all = p.getByRole('option'); await expect(all).toHaveCount(11);
+    await p.keyboard.type('refus'); await expect(all).toHaveText(['Refused edits']); await axe(p, `narrowed list at ${width}`); expect(await wide(p)).toBe(0); await p.keyboard.press('Enter'); await expect(all).toHaveCount(0); await expect(box).toContainText('Refused edits'); await expect(box).toBeFocused();
+  }
+});
+test('Tab goes through the workspace in reading order and never gets stuck', async ({ as }) => {
+  const p = await as('marketer'); await p.goto(`/emails/${await seeded(p)}`); await expect(canvas(p).locator('h1')).toBeVisible(); await p.getByRole('button', { name: 'Details', exact: true }).focus(); const seen: string[] = [];
+  for (let i = 0; i < 90; i++) { await p.keyboard.press('Tab'); seen.push(await p.evaluate(() => { const e = document.activeElement!; return e.id === 'ask-galley' ? 'ask' : e.getAttribute('aria-label') ?? e.textContent ?? ''; })); if (seen.at(-1) === 'Edit') break; }
+  const at = ['Email settings', 'Dark mode', 'Run checks', 'ask', 'Edit'].map((x) => seen.findIndex((y) => y.startsWith(x))); expect([seen.join(' | '), at.includes(-1)]).toEqual([seen.join(' | '), false]); expect([...at].sort((a, b) => a - b)).toEqual(at);
+});
 test('a dialog starts at its first field, keeps focus inside, and a list in it closes first', async ({ as }) => {
   const p = await as('admin'); await p.goto('/admin/people'); const open = p.getByRole('button', { name: 'Add person' }); await open.click(); const d = p.getByRole('dialog'); await expect(d.getByLabel('Name', { exact: true })).toBeFocused();
   for (let i = 0; i < 14; i++) { await p.keyboard.press('Tab'); await expect.poll(() => p.evaluate(() => !!document.activeElement?.closest('[role=dialog]'))).toBe(true); }
