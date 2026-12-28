@@ -10,7 +10,8 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('update_element'), moduleId: z.number().int(), elementId: z.number().int(), patch: ElementPatch }),
   z.object({ op: z.literal('update_module_style'), moduleId: z.number().int(), background: z.string() }),
   z.object({ op: z.literal('update_settings'), title: z.string().optional(), subject: z.string().optional(), preheader: z.string().optional() }),
-  z.object({ op: z.literal('add_module'), key: z.string(), beforeModuleId: z.number().int().optional() }),
+  z.object({ op: z.literal('add_module'), key: z.string(), beforeModuleId: z.number().int().optional(), moduleId: z.number().int().positive().optional().describe('An unused id for the new module. Leave out to get the next one') }),
+  z.object({ op: z.literal('move_module'), moduleId: z.number().int(), beforeModuleId: z.number().int().optional().describe('Leave out to move it to the end') }),
   z.object({ op: z.literal('duplicate_module'), moduleId: z.number().int() }),
   z.object({ op: z.literal('delete_module'), moduleId: z.number().int() }),
   z.object({ op: z.literal('update_module_version'), moduleId: z.number().int() }),
@@ -64,6 +65,7 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
   const done = (next: Doc, what: string | string[], dec: Declined[] = []): ApplyResult => ({ doc: next, applied: [what].flat(), declined: dec });
   const decline = (...d: Declined[]): ApplyResult => ({ doc, applied: [], declined: d });
   const fixed = (m: ModuleInstance) => m.role !== 'content' && (m.key === ctx.library.fixedHeader || m.key === ctx.library.fixedFooter);
+  const rank = { header: 0, content: 1, footer: 2 }, misplaced = (list: ModuleInstance[]) => (list.some((m, i) => i > 0 && rank[m.role] < rank[list[i - 1]!.role]) ? decline(locked('modules', 'Headers stay at the top and footers stay at the bottom.')) : null);
   switch (op.op) {
     case 'update_element': {
       const m = need(doc, op.moduleId), el = findElement(m, op.elementId);
@@ -94,7 +96,9 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
       const def = ctx.modules.find((m) => m.key === op.key);
       if (!def || !def.channels.includes(doc.channel)) throw bad(`Module "${op.key}" is not available in this library.`);
       if (def.key === ctx.library.fixedHeader || def.key === ctx.library.fixedFooter) throw bad(`${def.name} is a fixed header or footer and cannot be added.`);
-      const m = instantiate(def, nextModuleId(doc)), list = [...doc.modules];
+      if (op.moduleId !== undefined && findModule(doc, op.moduleId)) throw bad(`Module id ${op.moduleId} is already used in this document.`);
+      if (op.moduleId !== undefined && op.moduleId > nextModuleId(doc) + 1000) throw bad('Choose a module id close to the ones already used.');
+      const m = instantiate(def, op.moduleId ?? nextModuleId(doc)), list = [...doc.modules];
       let at = list.findIndex((x) => x.role === 'footer');
       if (at < 0) at = list.length;
       if (op.beforeModuleId !== undefined) {
@@ -138,9 +142,16 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
     case 'reorder': {
       const ids = doc.modules.map((m) => m.id);
       if (op.order.length !== ids.length || new Set(op.order).size !== ids.length || op.order.some((i) => !ids.includes(i))) throw bad('Send every module id exactly once.');
-      const list = op.order.map((i) => need(doc, i)), rank = { header: 0, content: 1, footer: 2 };
-      if (list.some((m, i) => i > 0 && rank[m.role] < rank[list[i - 1]!.role])) return decline(locked('modules', 'Headers stay at the top and footers stay at the bottom.'));
-      return done({ ...doc, modules: list }, 'reordered modules');
+      const list = op.order.map((i) => need(doc, i));
+      return misplaced(list) ?? done({ ...doc, modules: list }, 'reordered modules');
+    }
+    // Names one module and one neighbor, so it still means the same thing when other changes were left out.
+    case 'move_module': {
+      const m = need(doc, op.moduleId), list = doc.modules.filter((x) => x.id !== m.id);
+      const at = op.beforeModuleId !== undefined ? list.findIndex((x) => x.id === op.beforeModuleId) : m.role === 'footer' ? list.length : list.findLastIndex((x) => x.role === m.role || (m.role === 'content' && x.role === 'header')) + 1;
+      if (at < 0) throw bad('The "before" module is not in this document. Read it again.');
+      list.splice(at, 0, m);
+      return misplaced(list) ?? done({ ...doc, modules: list }, `moved ${m.name}`);
     }
     case 'set_tracking': {
       const t = checkTracking(op.values, 'campaign', 'tracking', ctx.library), keys = Object.keys(t.ok);

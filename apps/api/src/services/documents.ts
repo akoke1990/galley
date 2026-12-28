@@ -6,6 +6,7 @@ import { compileVariants, type RenderOptions } from '@galley/compiler';
 import type { Deps } from '../deps.js';
 import { t, type Db, type Tx } from '../db/index.js';
 import { audit } from './audit.js';
+import { chosenOps, matchProposals, openProposal, type AiLabel } from './proposals.js';
 import { loadLibrary, visibleSegmentSets, type LibraryContext } from './library.js';
 
 /** What clients may send. Segment Sets are named by id so a caller can never supply its own audience rules. */
@@ -16,7 +17,7 @@ export type EmailRow = typeof t.emails.$inferSelect;
 export interface WriteResult { email: EmailRow; applied: string[]; declined: Declined[] }
 
 const DYNAMIC = new Set(['apply_segment_set', 'update_segment', 'remove_segment_set']);
-const STRUCTURAL = new Set(['add_module', 'delete_module', 'duplicate_module', 'reorder', 'apply_segment_set', 'remove_segment_set']);
+const STRUCTURAL = new Set(['add_module', 'delete_module', 'duplicate_module', 'reorder', 'move_module', 'apply_segment_set', 'remove_segment_set']);
 
 export const renderOptions = (ctx: LibraryContext, apiUrl: string, annotate = false): Omit<RenderOptions, 'dialect'> => ({ brand: ctx.brand, library: ctx.library, annotate, resolveAsset: (s) => (s.startsWith('asset:') ? `${apiUrl}/a/${s.slice(6)}` : s) });
 
@@ -29,7 +30,7 @@ export async function loadEmail(db: Db | Tx, actor: Actor, id: string, lock = fa
 }
 
 /** Fills image facts from the asset record, so size and weight can't be misreported by a client. */
-async function resolveImages(tx: Tx, actor: Actor, ops: Op[]): Promise<Op[]> {
+async function resolveImages(tx: Db | Tx, actor: Actor, ops: Op[]): Promise<Op[]> {
   const patches: ElementPatch[] = ops.flatMap((o) => (o.op === 'update_element' ? [o.patch] : o.op === 'update_segment' ? o.segment.elements.map((e) => e.patch) : o.op === 'apply_segment_set' ? o.segments.flatMap((s) => s.elements.map((e) => e.patch)) : []));
   const srcs = [...new Set(patches.flatMap((p) => [p.src, ...(p.slides?.map((s) => s.src) ?? [])]).filter((s): s is string => !!s?.startsWith('asset:')))].map((s) => s.slice(6));
   if (!srcs.length) return ops;
@@ -43,20 +44,24 @@ export class DocumentService {
   constructor(private d: Deps) {}
 
   /** The only path that changes a document. Web, REST, MCP, AI, Figma and localization all end here. */
-  async write(actor: Actor, id: string, input: { ops: ClientOp[]; saveVersion?: number; reason?: string }): Promise<WriteResult> {
+  async write(actor: Actor, id: string, input: { ops: ClientOp[]; saveVersion?: number; reason?: string; /** Signed by the server when AI suggested these changes. */ proposal?: string; /** Set by server code only, never from a request. */ ai?: AiLabel }): Promise<WriteResult> {
     for (const s of new Set(input.ops.map((o) => (DYNAMIC.has(o.op) ? 'dynamic-content:write' as const : 'emails:write' as const)))) authorize(actor, 'email.edit', s);
     if (!input.ops.length) throw new GalleyError('VALIDATION', 'Send at least one change.');
+    const p = input.proposal ? openProposal(this.d.env.SECRET_KEY, actor, id, input.proposal) : null, sent = p ? chosenOps(p, input.ops) : input.ops;
     const out = await this.d.db.transaction(async (tx) => {
       const row = await loadEmail(tx, actor, id, true);
       if (row.status === 'deployed') throw new GalleyError('INVALID_STATE', 'Deployed emails cannot be edited. Copy it and edit the copy.');
       if (input.saveVersion !== undefined && input.saveVersion !== row.saveVersion) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again and reapply your change.', { yours: input.saveVersion, current: row.saveVersion });
+      if (p && p.saveVersion !== row.saveVersion) throw new GalleyError('VERSION_CONFLICT', 'The email changed after AI suggested this. Ask for new suggestions.', { yours: p.saveVersion, current: row.saveVersion });
       const ctx = await loadLibrary(tx, actor, row.libraryId);
-      const { ops, declined } = await this.prepare(tx, actor, row, ctx, input.ops);
+      // The label comes from the signature or from the server's own record, so a client can't invent it, and leaving it out changes nothing.
+      const label = p ? { how: 'accepted' as const, proposal: p.id, kind: p.kind, provider: p.provider, model: p.model, accepted: sent.length, offered: p.ops.length } : input.ai ?? await matchProposals(tx, actor.tenantId, id, sent, row.doc), ai = label ? { ai: label } : {};
+      const { ops, declined } = await this.prepare(tx, actor, row, ctx, sent);
       const r = applyOps(row.doc, ops, ctx);
       const all = [...declined, ...r.declined];
-      const email = r.applied.length ? await this.save(tx, actor, row, r.doc, r.applied.join('; ').slice(0, 300)) : row;
-      if (r.applied.length) await audit(tx, actor, 'email.edited', { type: 'email', id }, { saveVersion: email.saveVersion, applied: r.applied, contentHash: email.contentHash, ...(input.reason ? { reason: input.reason } : {}) });
-      if (all.length) await audit(tx, actor, 'guardrail.declined', { type: 'email', id }, { declined: all.map(({ code, rule, path, message, attempted }) => ({ code, rule, path, message, attempted: attempted ?? null })) });
+      const email = r.applied.length ? await this.save(tx, actor, row, r.doc, `${p ? 'AI suggestion: ' : ''}${r.applied.join('; ')}`.slice(0, 300)) : row;
+      if (r.applied.length) await audit(tx, actor, 'email.edited', { type: 'email', id }, { saveVersion: email.saveVersion, applied: r.applied, contentHash: email.contentHash, ...(input.reason ? { reason: input.reason } : {}), ...ai });
+      if (all.length) await audit(tx, actor, 'guardrail.declined', { type: 'email', id }, { declined: all.map(({ code, rule, path, message, attempted }) => ({ code, rule, path, message, attempted: attempted ?? null })), ...ai });
       return { email, applied: r.applied, declined: all };
     });
     if (!out.applied.length && out.declined.length) {
@@ -66,7 +71,12 @@ export class DocumentService {
     return out;
   }
 
-  private async prepare(tx: Tx, actor: Actor, row: EmailRow, ctx: LibraryContext, input: ClientOp[]): Promise<{ ops: Op[]; declined: Declined[] }> {
+  /** Tries one operation on a working copy with everything a save checks, including translation locks. Stores nothing. */
+  trial(actor: Actor, row: EmailRow, ctx: LibraryContext) {
+    return async (doc: Doc, op: ClientOp): Promise<{ doc: Doc; declined: Declined[] }> => { const { ops, declined } = await this.prepare(this.d.db, actor, row, ctx, [op]), r = applyOps(doc, ops, ctx); return { doc: r.doc, declined: [...declined, ...r.declined] }; };
+  }
+
+  private async prepare(tx: Db | Tx, actor: Actor, row: EmailRow, ctx: LibraryContext, input: ClientOp[]): Promise<{ ops: Op[]; declined: Declined[] }> {
     const declined: Declined[] = [], ops: Op[] = [];
     const sets = input.some((o) => o.op === 'apply_segment_set') ? await visibleSegmentSets(tx, actor.tenantId, ctx.row.id) : [];
     for (const o of structuredClone(input)) {

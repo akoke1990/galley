@@ -11,6 +11,7 @@ import { GalleyError, type Actor } from '@galley/governance';
 import { rateKey, resolveActor } from './auth.js';
 import type { Deps } from './deps.js';
 import { adminRoutes } from './routes/admin.js';
+import { aiRoutes } from './routes/ai.js';
 import { emailRoutes } from './routes/emails.js';
 import { oauthRoutes } from './routes/oauth.js';
 import { peopleRoutes } from './routes/people.js';
@@ -50,6 +51,6 @@ export async function buildServer(d: Deps): Promise<{ app: App; s: Services }> {
   await app.register(swagger, { openapi: { openapi: '3.1.0', info: { title: 'Galley API', version: '1.0.0', description: 'Governed creation for email and landing pages. Connections create drafts only: review, approval and deployment need a signed-in person.' }, servers: [{ url: d.env.API_URL }], components: { securitySchemes: { oauth: { type: 'http', scheme: 'bearer' } } }, security: [{ oauth: [] }] }, transform: jsonSchemaTransform });
   await app.register(swaggerUi, { routePrefix: '/docs' });
   app.get('/health', { schema: { tags: ['Status'], summary: 'Health check' } }, async () => { await d.db.execute('select 1'); return { ok: true }; });
-  oauthRoutes(app, d); emailRoutes(app, s); adminRoutes(app, s); peopleRoutes(app, s); ssoRoutes(app, s); await scimRoutes(app, s);
+  oauthRoutes(app, d); emailRoutes(app, s); adminRoutes(app, s); aiRoutes(app, s); peopleRoutes(app, s); ssoRoutes(app, s); await scimRoutes(app, s);
   return { app, s };
 }

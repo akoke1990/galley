@@ -119,6 +119,7 @@ This repository runs on one computer. For a shared deployment, also set up HTTPS
 ## Read more
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layout, data model, rule engine, compiler, MCP sign-in
+- [docs/AI.md](docs/AI.md): what AI may suggest, how a person accepts it, limits, and what a provider receives
 - [docs/SPEC_PARITY_MATRIX.md](docs/SPEC_PARITY_MATRIX.md): what matches Stensul, what is simulated, what is not built
 - [docs/SSO_AND_SCIM.md](docs/SSO_AND_SCIM.md): sign-in with a work account, and people and roles from your directory
 - [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md): each platform's calls and what to verify first
