@@ -60,10 +60,10 @@ export class SignatureService {
   async preview(actor: Actor, emailId: string, q: { q?: string; ids?: string[]; limit: number; offset: number; day: string }) {
     authorize(actor, 'signature.preview');
     const row = await loadEmail(this.d.db, actor, emailId); if (row.channel !== 'signature') throw new GalleyError('VALIDATION', 'That is not a signature.');
-    const opt = renderOptions(await loadLibrary(this.d.db, actor, row.libraryId), this.d.env.API_URL, true), placed = (await this.place(this.d.db, actor.tenantId, q.ids)).filter((x) => !x.person.left);
+    const lib = await loadLibrary(this.d.db, actor, row.libraryId), opt = renderOptions(lib, this.d.env.API_URL, true), bare = renderOptions(lib, this.d.env.API_URL, false), placed = (await this.place(this.d.db, actor.tenantId, q.ids)).filter((x) => !x.person.left);
     // People this design is meant for come first.
     const mine = [...placed.filter((x) => x.email?.id === emailId), ...placed.filter((x) => x.email?.id !== emailId)], term = q.q?.trim().toLowerCase(), found = term ? mine.filter((x) => [x.person.facts.name, x.person.facts.title, x.person.facts.department, x.person.facts.office].some((v) => v?.toLowerCase().includes(term))) : mine;
-    return { total: found.length, save_version: row.saveVersion, people: found.slice(q.offset, q.offset + q.limit).map(({ person, email }) => { const s = renderSignature(row.doc, asSigner(person), q.day, opt); return { id: person.id, name: person.facts.name || person.email, title: person.facts.title ?? '', office: person.facts.office ?? '', country: person.country, assigned: email?.id === emailId, missing: missingFor(row.doc, person), html: signaturePage(row.doc, s), text: s.text }; }) };
+    return { total: found.length, save_version: row.saveVersion, people: found.slice(q.offset, q.offset + q.limit).map(({ person, email }) => { const s = renderSignature(row.doc, asSigner(person), q.day, opt); return { id: person.id, name: person.facts.name || person.email, title: person.facts.title ?? '', office: person.facts.office ?? '', country: person.country, assigned: email?.id === emailId, missing: missingFor(row.doc, person), without: personFieldsIn(row.doc).filter((f) => !person.facts[f]), html: signaturePage(row.doc, s), text: s.text, /** As it would be sent, without the marks the editor needs. */ chars: renderSignature(row.doc, asSigner(person), q.day, bare).html.length }; }) };
   }
   /** One finished signature to copy or download. Only an approved design leaves Galley. */
   async copyFor(actor: Actor, employeeId: string): Promise<Signature & { name: string; missing: PersonField[] }> {
@@ -93,6 +93,10 @@ export class SignatureService {
     const { brand, library } = await loadLibrary(tx, actor, row.libraryId), [r] = await tx.insert(t.signatureReleases).values({ tenantId: actor.tenantId, emailId, contentHash: row.contentHash, outputHash, name: row.name, doc: row.doc, brand, library, createdBy: actor.userId }).returning();
     await audit(tx, actor, 'signature.released', { type: 'email', id: emailId }, { releaseId: r!.id, contentHash: row.contentHash, outputHash });
     return r!;
+  }
+  /** Why an approved signature still cannot go out, such as a Brand Book that changed since. Null when it can. */
+  async blocked(actor: Actor, emailId: string): Promise<string | null> {
+    return this.d.db.transaction(async (tx) => { try { await this.reviews.assertReleasable(tx, actor, await loadEmail(tx, actor, emailId)); return null; } catch (e) { if (e instanceof GalleyError && e.code === 'RELEASE_BLOCKED') return e.message; throw e; } });
   }
   async latest(db: Db | Tx, emailId: string, outlook = false): Promise<Release | undefined> { return (await db.select().from(t.signatureReleases).where(and(eq(t.signatureReleases.emailId, emailId), ...(outlook ? [eq(t.signatureReleases.outlook, true)] : []))).orderBy(desc(t.signatureReleases.createdAt)).limit(1))[0]; }
   /** Offers the approved version to the Outlook add-in, or takes the signature away from it. */

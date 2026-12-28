@@ -114,7 +114,7 @@ describe('who gets which signature', () => {
     const r = await marketer('GET', `/v1/signatures/${sig}/people`), amara = r.body.data.people.find((x: any) => x.name === 'Amara Osei'); expect(r.status).toBe(200); expect(amara).toMatchObject({ assigned: true, missing: [] }); expect(amara.html).toContain('Senior Wealth Advisor'); expect(amara.html).toContain('Investing involves risk');
     const felix = r.body.data.people.find((x: any) => x.name === 'Felix Brandt'); expect(felix.html).toContain('Geldanlagen'); expect(felix.html).not.toContain('Investing involves risk'); expect(felix.text).not.toMatch(/\|\s*$/m); expect(r.body.data.people[0].assigned).toBe(true);
     expect((await viewer('GET', `/v1/signatures/${sig}/people`)).status).toBe(403);
-    expect((await marketer('GET', `/v1/signatures/${sig}/people?day=2099-01-01`)).body.data.people[0].html).not.toContain('Year-end planning');
+    expect((await marketer('GET', `/v1/signatures/${sig}/people?day=2099-01-01`)).body.data.people[0].html).not.toContain('Planning ahead');
   });
 });
 

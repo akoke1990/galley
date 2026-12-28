@@ -19,8 +19,10 @@ export function safeLink(raw: string | undefined): string {
 /** "+1 (617) 555-0142 ext 12" becomes "+16175550142", because phones cannot dial the rest. */
 export const dialable = (s: string) => { const t = s.replace(/\s*(?:ext\.?|x|#)\s*\d+\s*$/i, ''), d = t.replace(/\D/g, ''); return d.length >= 3 ? `${/^\s*\+/.test(t) ? '+' : ''}${d}` : ''; };
 /** One line, no control or direction-changing characters, sensible length. */
-export const tidy = (s: string, max = 200) => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const fact = (p: SignaturePerson, k: string): string => (!isPersonField(k) ? '' : k === 'booking' || k === 'linkedin' ? safeLink(p[k]) : tidy(p[k] ?? ''));
+export const tidy = (s: string, max = 200) => s.replace(/[\p{Cc}\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const fact = (p: SignaturePerson, k: string): string => (!isPersonField(k) ? '' : k === 'booking' || k === 'linkedin' ? safeLink(p[k]) : k === 'photo' ? photo(p.photo ?? '') : tidy(p[k] ?? ''));
+/** A stored picture, or the sample face. Never an address someone typed. */
+const photo = (s: string) => (s === FACE || /^asset:[\w-]+$|^https:\/\//.test(s) ? s : '');
 
 /** A link as this person gets it, or '' when a detail it needs is missing. */
 function linkFor(url: string, p: SignaturePerson): string {

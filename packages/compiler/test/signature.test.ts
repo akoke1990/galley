@@ -62,7 +62,7 @@ describe('drawing a signature', () => {
   it('escapes everything a person or directory can supply', () => {
     const nasty = '"><img src=x onerror=alert(1)><script>';
     const { html } = draw({ name: nasty, title: nasty, department: nasty, address: nasty, phone: `1${nasty}`, booking: `https://x.example/"onmouseover="alert(1)`, photo: `asset:p"onerror="x` }), $ = cheerio.load(html);
-    expect($('script').length).toBe(0); expect($('img').length).toBe(1);
+    expect($('script').length).toBe(0); expect($('img').length).toBe(0); // A photo address that is not one Galley stores is dropped whole.
     $('*').each((_, n) => { for (const a of Object.keys((n as unknown as { attribs?: object }).attribs ?? {})) expect(a).not.toMatch(/^on/); });
     expect(draw({ name: 'x', booking: 'javascript:alert(1)' }).html).not.toContain('<a ');
   });
