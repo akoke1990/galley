@@ -16,7 +16,7 @@ await wave([{ name: 'Production build', cmd: 'pnpm build --force' }], 1);
 await wave([vt('Compiler', '@galley/compiler'), vt('Rules, permissions and quality checks', '@galley/governance'), vt('Draft writer', '@galley/ai'), vt('Platform connectors', '@galley/connectors'), vt('Render engine and stacked PDF', '@galley/renderer'), vt('Figma plugin', '@galley/figma-plugin'), vt('API and audit chain', '@galley/api'), vt('MCP server', '@galley/mcp')], n);
 await wave([{ name: 'Migrations and seed on an empty database', cmd: 'node node_modules/tsx/dist/cli.mjs e2e/prepare.ts' }, { name: 'Every address and live process', cmd: 'node scripts/live-gate.mjs', checks: count }], 1);
 await wave([{ name: 'Browser tests (full lifecycle, builder, accessibility)', cmd: 'pnpm --filter @galley/e2e exec playwright test', tests: (o) => Number(/(\d+) passed/.exec(o)?.[1] ?? 0) }], 1);
-const total = all.reduce((s, g) => s + (g.tests ? g.tests(g.out) : 0), 0), bad = all.filter((g) => g.code), e2e = JSON.parse(readFileSync('e2e/results.json', 'utf8')), steps = []; const walk = (s) => { for (const x of s.specs ?? []) steps.push([x.file, x.title, x.ok]); (s.suites ?? []).forEach(walk); }; e2e.suites.forEach(walk);
+const total = all.reduce((s, g) => s + (g.tests ? g.tests(g.out) : 0), 0), bad = all.filter((g) => g.code), e2e = JSON.parse(readFileSync('e2e/results.json', 'utf8')), steps = [], broke = []; const walk = (s) => { for (const x of s.specs ?? []) { steps.push([x.file, x.title, x.ok]); if (!x.ok) for (const r of x.tests.flatMap((t) => t.results)) for (const e of r.errors ?? []) broke.push(`${x.file}:${x.line} ${x.title}\n${clean(e.message ?? '').slice(0, 1500)}`); } (s.suites ?? []).forEach(walk); }; e2e.suites.forEach(walk);
 const keep = (o) => { const l = o.split('\n').filter((x) => x.trim()); return (l.length > 45 ? ['…', ...l.slice(-45)] : l).join('\n'); };
 writeFileSync('VERIFICATION_REPORT.md', `# Verification report
 
@@ -62,6 +62,6 @@ On a normal start the same apps answer here:
 
 ## Output
 
-${all.map((g) => `### ${g.name}\n\n\`\`\`text\n$ ${g.cmd}\n${keep(g.out)}\n[exit ${g.code}]\n\`\`\``).join('\n\n')}
+${all.map((g) => `### ${g.name}\n\n\`\`\`text\n$ ${g.cmd}\n${g.code && g.name.startsWith('Browser') && broke.length ? broke.join('\n\n') + '\n\n' : ''}${keep(g.out)}\n[exit ${g.code}]\n\`\`\``).join('\n\n')}
 `);
 console.log(`\n${bad.length ? 'Some gates failed.' : `All gates passed (${total} tests).`} Wrote VERIFICATION_REPORT.md`); process.exit(bad.length ? 1 : 0);

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'; import { WEB } from '../env.js'; import { canvas, expect, fillLine, saved, test, type Role } from './kit.js';
 async function fresh(p: Page, title: string, template = 'Client invitation') { const o = { headers: { origin: WEB } }, libs = (await (await p.request.get('/api/v1/libraries')).json()).data, lib = (await (await p.request.get(`/api/v1/libraries/${libs.find((l: { key: string }) => l.key === 'wealth_management').id}`)).json()).data; const r = await p.request.post('/api/v1/emails', { ...o, data: { name: title, template_id: lib.templates.find((t: { name: string }) => t.name === template).id } }); expect(r.status()).toBe(201); const id = (await r.json()).data.email.id as string; await p.goto(`/emails/${id}`); await expect(canvas(p).locator('[data-g-mod]').first()).toBeVisible(); return id; }
-const order = (p: Page) => canvas(p).locator('[data-g-mod]').evaluateAll((l) => l.map((e) => e.getAttribute('data-g-mod')));
+/** The preview is drawn again after each save, and a read in that instant finds no page. So it reads until it gets an answer. */
+const order = async (p: Page) => { let ids: (string | null)[] = []; await expect(async () => { ids = await canvas(p).locator('[data-g-mod]').evaluateAll((l) => l.map((e) => e.getAttribute('data-g-mod'))); expect(ids.length).toBeGreaterThan(0); }).toPass({ timeout: 12_000 }); return ids; };
 test('drags a module from the library onto the page, reorders, then undoes and redoes', async ({ as }) => {
   const p = await as('marketer'); await fresh(p, 'Drag test'); const before = await order(p);
   await p.mouse.move(760, 500); await p.mouse.wheel(0, 420); const third = canvas(p).locator('[data-g-mod]').nth(2);

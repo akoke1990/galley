@@ -6,7 +6,7 @@ export function AskBar({ sel, onClear }: { sel: Sel | null; onClear: () => void 
   const { doc, audience, suggest, email } = useSpace(), [text, setText] = useState(''), [here, setHere] = useState(false), [solo, setSolo] = useState<{ at: string; on: boolean } | null>(null), box = useRef<HTMLTextAreaElement>(null), wrap = useRef<HTMLFormElement>(null), hint = useId();
   const mod = doc.modules.find((m) => m.id === sel?.moduleId), el = mod && elementsOf(mod).find((e) => e.id === sel?.elementId), locked = isLocked(mod, sel?.elementId), name = el ? `${mod!.name}, ${(el.name ?? el.type).toLowerCase()}` : mod?.name, busy = !!suggest.asking;
   // Naming the choice makes this box taller. On a small screen that would cover the spot just tapped, so it waits until a double tap would be over.
-  const chosen = !!name, [named, setNamed] = useState(chosen); useEffect(() => { const t = setTimeout(() => setNamed(chosen), chosen ? 320 : 0); return () => clearTimeout(t); }, [chosen]);
+  const chosen = !!name, [named, setNamed] = useState(chosen); useEffect(() => { const t = setTimeout(() => setNamed(chosen), chosen ? 520 : 0); return () => clearTimeout(t); }, [chosen]);
   // Someone looking at one audience is usually writing for it, as in the Edit panel.
   const seg = (mod ? [mod] : doc.modules).flatMap((m) => m.dynamic?.set.segments.filter((s) => s.id === audience.selection[m.dynamic!.set.id]) ?? [])[0], key = `${sel?.moduleId}:${sel?.elementId}:${audience.key}`, only = !!seg && (solo?.at === key ? solo.on : !!mod?.dynamic);
   useEffect(() => { const t = box.current; if (!t) return; t.style.height = 'auto'; t.style.height = `${Math.min(140, t.scrollHeight)}px`; }, [text]);

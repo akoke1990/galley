@@ -39,7 +39,7 @@ test('on a phone a double tap starts editing wherever the text sits on the scree
   const p = await as('marketer'), id = await make(p, 'Phone double tap'); await p.setViewportSize({ width: 390, height: 844 });
   for (const y of [140, 330, 520, 640, 690]) {
     await p.goto(`/emails/${id}`); const h = canvas(p).locator('h1'); await expect(h).toBeVisible(); await expect(p.getByRole('button', { name: 'Run checks' })).toBeVisible(); await p.waitForTimeout(400);
-    const at = (await h.boundingBox())!; await p.evaluate((d) => scrollBy({ top: d, behavior: 'instant' }), at.y - y); const box = (await h.boundingBox())!; await p.mouse.dblclick(box.x + 40, box.y + 15, { delay: 30 }); await expect(canvas(p).locator('[contenteditable=true]'), `text ${y} px from the top`).toHaveCount(1);
+    const at = (await h.boundingBox())!; await p.evaluate((d) => scrollBy({ top: d, behavior: 'instant' }), at.y - y); const box = (await h.boundingBox())!; await p.mouse.dblclick(box.x + 40, box.y + 15, { delay: 90 }); await expect(canvas(p).locator('[contenteditable=true]'), `text ${y} px from the top`).toHaveCount(1);
     await expect.poll(async () => { const e = (await canvas(p).locator('[contenteditable=true]').boundingBox())!, bar = (await p.getByRole('form', { name: 'Ask Galley' }).boundingBox())!; return e.y >= 64 && e.y + 40 < bar.y; }, `text ${y} px from the top stays readable`).toBe(true);
   }
 });
