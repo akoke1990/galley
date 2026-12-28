@@ -11,10 +11,10 @@ Use either one or both. Both share one **group map**.
 
 ## Before you start
 
-- You need to be a super admin in Galley. Settings are at `GET` and `PATCH /v1/settings/sso` until the settings screen is built.
+- You need to be a super admin in Galley. Everything below is on the **Sign-in** screen, and through the API at `/v1/settings/sso`.
 - `WEB_URL` must be the https address people use. The redirect URI is `WEB_URL` followed by `/api/v1/auth/sso/callback`.
 - For directory sync, the API itself (`API_URL`) must be reachable from the internet over https. The SCIM address is `API_URL` followed by `/scim/v2`. It does not work through the web app's address, which does not pass bearer tokens on.
-- `GET /v1/settings/sso` returns both addresses ready to paste.
+- The Sign-in screen shows both addresses, ready to copy.
 
 ## Set up single sign-on
 
@@ -34,16 +34,16 @@ Use either one or both. Both share one **group map**.
 
 ### Then, in Galley
 
-1. Save the issuer, client ID, client secret and your email domains. Turn on `enabled`.
-2. Send `POST /v1/settings/sso/test`. It checks that the service answers. It cannot check the secret.
+1. Save the issuer, client ID, client secret and your email domains. Then select **Switch on**.
+2. Select **Test the address**. It checks that the service answers. It cannot check the secret.
 3. Sign in once with single sign-on, in a private window.
-4. If you want, turn on `required`. Galley refuses this until a sign-in has worked, and asks for proof again if the issuer or client ID changes.
+4. If you want, select **Require work accounts**. Galley refuses this until a sign-in has worked, and asks for proof again if the issuer or client ID changes.
 
 While it is required, only super admins can sign in with a password. That is the way back in if the directory has a problem, so keep one super admin with a strong password. People already signed in stay signed in for up to 12 hours.
 
 ## Set up directory sync
 
-Create a token with `POST /v1/settings/scim/tokens`. It is shown once. It works only for `/scim`, does not expire, and keeps working if the person who made it leaves. Revoke it with `DELETE /v1/settings/scim/tokens/{id}`.
+Create a token under **Directory sync**. It is shown once. It works only for `/scim`, does not expire, and keeps working if the person who made it leaves. Revoke it on the same screen.
 
 ### Microsoft Entra ID
 
@@ -74,7 +74,7 @@ The group map is a list. Each line names a group, a role and the libraries it op
 
 ### People you change by hand
 
-**What you set by hand stays.** Changing someone's role or libraries in Galley marks them as set by hand, and the directory then leaves both alone, even if their groups change. Everyone added before you connected a directory starts this way. To hand someone back, send `role_source: "directory"` to `PATCH /v1/users/{id}`.
+**What you set by hand stays.** Changing someone's role or libraries in Galley marks them as set by hand, and the directory then leaves both alone, even if their groups change. Everyone added before you connected a directory starts this way. To hand someone back, edit them under **People** and select **Let the directory set the role**.
 
 The directory can still switch these people off. Someone **you** switched off stays off until you switch them on again.
 
@@ -92,7 +92,7 @@ The first sign-in links a work account to a Galley account by email address. The
 
 If you change the issuer or client ID, all links are cleared, and each person links again by email address at their next sign-in. Microsoft gives people a different ID for each client ID, so the old links could not work.
 
-If a second work account arrives with the same address, it is refused. Use `DELETE /v1/users/{id}/sso-link` when someone's work account was made again.
+If a second work account arrives with the same address, it is refused. Use **Unlink work account** under **People** when someone's work account was made again.
 
 Galley does not check that you own a domain. It only makes sure that no two companies on one installation use the same one, and refuses public mail services such as gmail.com.
 

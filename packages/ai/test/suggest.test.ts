@@ -213,6 +213,12 @@ describe('compliance pre-review', () => {
 });
 
 describe('Brand Book from guidelines', () => {
+  it('never bans the wording a guideline recommends', async () => {
+    for (const line of ['Never say "zero worry". Say "less worry" instead.', 'Avoid "zero worry"; use "less worry".', 'Do not write "zero worry", try "less worry"']) {
+      const r = await readGuidelines(mock, line, brand); expect(r.items.map((i) => i.apply.value)).toEqual([expect.objectContaining({ term: 'zero worry', suggestion: 'less worry' })]);
+    }
+    expect((await readGuidelines(mock, 'Never use "zero worry" or "no stress".', brand)).items).toHaveLength(2);
+  });
   const guide = '# Acme guide\n- Teal: #0A7E8C\n- Navy: #0B2545\nNever say "best in class".\nSay "clients" instead of "customers".\nNo exclamation marks.\nSentences run to 18 words at most.\nVoice: Warm, direct and calm.\nHeadings: Source Serif\nDisclaimer: Offers depend on eligibility and may change.';
   it('the sample reader turns plain rules into edits, each with its source', async () => {
     const r = await readGuidelines(mock, guide, brand);

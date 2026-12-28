@@ -93,7 +93,11 @@ function guidelines(text: string): GuidelineItems {
     for (const m of line.matchAll(/([\p{L}][\p{L} ]{1,30}?)?\s*[:(–-]?\s*#([0-9a-f]{6})\b/giu)) add('palette', line, `#${m[2]}`, m[1] ?? '');
     const use = new RegExp(`\\b(?:say|use|write)\\s+${q}\\s+(?:instead of|not|rather than)\\s+${q}`, 'i').exec(line), never = /\b(?:never|do not|don['’]t|avoid)\b.*?\b(?:use|say|write|using|saying)?\b/i.test(line);
     if (use) add('preferred', line, use[1]!, use[2]!);
-    else if (never && !/exclamation|capital|caps\b/i.test(line)) for (const m of line.matchAll(new RegExp(q, 'g'))) add('prohibited', line, m[1]!);
+    else if (never && !/exclamation|capital|caps\b/i.test(line)) {
+      // Words after "say" or "use" in a later clause are the replacement, never something to ban.
+      const instead = new RegExp(`[.;:,–—-]\\s*(?:please\\s+|instead,?\\s+)?(?:say|use|write|try|choose|prefer)\\s+(?:instead\\s+)?${q}`, 'i').exec(line), banned = [...line.slice(0, instead?.index).matchAll(new RegExp(q, 'g'))];
+      for (const m of banned) add('prohibited', line, m[1]!, '', instead?.[1]);
+    }
     if (/exclamation/i.test(line)) { const n = /\b(\d+)\b/.exec(line)?.[1] ?? (/\b(?:no|never|avoid|don['’]t|do not)\b/i.test(line) ? '0' : null); if (n) add('voice_max_exclamations', line, n); }
     const words = /\b(\d{1,2}) words\b/i.exec(line); if (words && /sentence/i.test(line)) add('voice_max_sentence_words', line, words[1]!);
     if (/\b(?:all[- ]caps|all capitals|capital letters)\b/i.test(line) && /\b(?:no|never|avoid|don['’]t|do not)\b/i.test(line)) add('voice_avoid_all_caps', line, 'true');

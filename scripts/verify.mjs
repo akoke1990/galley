@@ -10,7 +10,7 @@ const all = [], wave = async (list, width) => { const q = [...list]; await Promi
 const n = Math.max(2, Math.min(4, Math.floor(cpus().length / 3)));
 const count = (o) => (o.match(/^ok /gm) ?? []).length;
 await wave([{ name: 'Install from the lockfile', cmd: 'pnpm install --frozen-lockfile' }, { name: 'Data services in Docker Compose', cmd: 'docker compose up -d --wait' }], 1);
-// The build comes before the browser tests, which run the built app. because the browser tests run the built app. Everything after it is independent.
+// The browser tests run the built app, so the build comes first. The test suites after it are independent.
 await wave([{ name: 'Lint', cmd: 'pnpm lint' }, { name: 'Type check', cmd: 'pnpm typecheck --force' }], 2);
 await wave([{ name: 'Production build', cmd: 'pnpm build --force' }], 1);
 await wave([vt('Compiler', '@galley/compiler'), vt('Rules, permissions and quality checks', '@galley/governance'), vt('Draft writer', '@galley/ai'), vt('Platform connectors', '@galley/connectors'), vt('Render engine and stacked PDF', '@galley/renderer'), vt('Figma plugin', '@galley/figma-plugin'), vt('API and audit chain', '@galley/api'), vt('MCP server', '@galley/mcp')], n);
