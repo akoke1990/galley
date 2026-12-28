@@ -13,6 +13,7 @@ Every edit goes through the same check on the server, whoever makes it: a market
 | ![One email turned into its High Net Worth version, differences numbered](docs/images/audiences.png) | **One email, every audience.** Turn one page into each version and see only what differs. |
 | ![Risky wording highlighted before legal review](docs/images/advice.png) | **Advice before review.** Finds wording a legal reviewer may question, with the exact quote. Advice only: it never approves or blocks. |
 | ![Every signature with name, role and time](docs/images/signed.png) | **Signed for real.** Approvals are tied to the exact content. Change a word and they end. |
+| ![An email signature filled in with one person's details, with arrows to see the next person](docs/images/signatures.png) | **Email signatures, too.** Design one, flip it through real people's details, and roll it out to Gmail and Outlook. |
 
 Galley is an independent project. It is not affiliated with Stensul and shares no code or branding with it.
 
