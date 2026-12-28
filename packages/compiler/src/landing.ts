@@ -66,7 +66,7 @@ const WRAP = 'galley-page';
 /** Limits a rule to the page's own wrapper, so it cannot restyle the site around it. Only ever given the constant above. */
 const scoped = (css: string) => css.replace(/([^{}]+)\{([^{}]*)\}/g, (_m, sel: string, body: string) => `${sel.split(',').map((x) => (x.trim() === 'body' ? `.${WRAP}` : x.trim() === '*' ? `.${WRAP},.${WRAP} *` : `.${WRAP} ${x.trim()}`)).join(',')}{${body}}`);
 /** For a website: everyone sees the same page, so details about a person become their fallback. */
-const WEB: Dialect = {
+export const WEB: Dialect = {
   id: 'web', tag: (_n, fallback) => esc(fallback),
   system: () => { throw new CompileError('This page has an email link, such as unsubscribe or view in browser. Remove it before publishing to a website.'); },
   conditional: () => { throw new CompileError('This page has audience versions. A website shows everyone the same page.'); },

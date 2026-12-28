@@ -1,8 +1,8 @@
 import { elementText, elementsOf, enumerateVariants, resolveVariant, richText, type Doc, type Element, type Variant } from '@galley/ast';
-import { CompileError, dialect as make, type Companion, type DialectId, type FieldMap } from './dialects.js';
+import { CompileError, dialect as make, type Companion, type Dialect, type DialectId, type FieldMap } from './dialects.js';
 import { renderEmail, type RenderOptions } from './email.js';
-import { renderLanding } from './landing.js';
-import { TAG, plainPreview, renderText } from './text.js';
+import { WEB, renderLanding } from './landing.js';
+import { TAG, esc, plainPreview, renderText } from './text.js';
 import { trackedUrl } from './tracking.js';
 
 export interface CompiledVariant { key: string; label: string; rules: string[]; html: string; doc: Doc }
@@ -14,6 +14,10 @@ export function renderVariant(doc: Doc, v: Variant, opt: Base): CompiledVariant 
 }
 /** Every audience version. QA, proofs and approvals all run on this list. */
 export const compileVariants = (doc: Doc, opt: Base): CompiledVariant[] => enumerateVariants(doc).map((v) => renderVariant(doc, v, opt));
+/** Leaves Galley's own tags in place, so whoever imports the file sees what still has to be filled in. */
+const AS_WRITTEN: Dialect = { id: 'web', tag: (n, f) => esc(`{{${n}${f ? `|${f}` : ''}}}`), system: (n) => `{{system.${n}}}`, conditional: () => { throw new CompileError('An exported file holds one audience.'); } };
+/** Files to download. Previews show sample people; a file that leaves Galley must never greet a customer with a sample name. A web page has no recipient, so it uses the fallbacks. */
+export const exportVariants = (doc: Doc, opt: Base): CompiledVariant[] => enumerateVariants(doc).map((v) => { const r = resolveVariant(doc, v), o = { ...opt, annotate: false }; return { key: v.key, label: v.label, rules: v.rules, doc: r, html: (doc.channel === 'email' ? renderEmail(r, { ...o, dialect: AS_WRITTEN }) : renderLanding(r, { ...o, dialect: WEB })).html }; });
 
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 export interface Package { target: DialectId; html: string; subject: string; preheader: string; text: string; companions: Companion[] }

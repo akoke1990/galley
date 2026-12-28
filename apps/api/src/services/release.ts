@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { GalleyError, authorize, type Actor } from '@galley/governance';
-import { CompileError, compileFor, compilePage, compileVariants, plainText, toEml, toZip, type DialectId, type FieldMap } from '@galley/compiler';
+import { CompileError, compileFor, compilePage, exportVariants, plainText, toEml, toZip, type DialectId, type FieldMap } from '@galley/compiler';
 import { ConnectorError, PROVIDERS, cmsConnector, emailConnector, type ConnectionConfig } from '@galley/connectors';
 import { resolveVariant } from '@galley/ast';
 import type { Deps } from '../deps.js';
@@ -80,7 +80,7 @@ export class ReleaseService {
     const out = await this.d.db.transaction(async (tx) => {
       const row = await loadEmail(tx, actor, emailId, true), ctx = await loadLibrary(tx, actor, row.libraryId);
       await this.reviews.assertReleasable(tx, actor, row);
-      const opt = renderOptions(ctx, this.d.env.API_URL), variants = compileVariants(row.doc, opt), v = variantKey ? variants.find((x) => x.key === variantKey) : variants.at(-1), name = row.name.replace(/[^\w.-]+/g, '-');
+      const opt = renderOptions(ctx, this.d.env.API_URL), variants = exportVariants(row.doc, opt), v = variantKey ? variants.find((x) => x.key === variantKey) : variants.at(-1), name = row.name.replace(/[^\w.-]+/g, '-');
       if (!v) throw new GalleyError('NOT_FOUND', 'That audience version does not exist.');
       const text = plainText(format === 'zip' ? resolveVariant(row.doc, { selection: {} }) : v.doc, opt);
       await audit(tx, actor, 'email.exported', { type: 'email', id: emailId }, { format, contentHash: row.contentHash, versions: format === 'zip' ? variants.length : 1 });

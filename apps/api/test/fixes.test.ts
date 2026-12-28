@@ -28,6 +28,10 @@ it('exporting an unknown audience is an error, not the default audience', async 
   expect((await retail('GET', `/v1/emails/${id}/export?format=html&variant=nope`)).status).toBe(404);
   expect((await retail('GET', `/v1/emails/${id}/export?format=html`)).status).toBe(200);
 });
+it('an exported file keeps its tags and never holds a sample name', async () => {
+  const r = await retail('GET', `/v1/emails/${w.seeded.emails.deposit}/export?format=html`), html = r.raw.toString();
+  expect(html).toContain('{{'); expect(html).not.toMatch(/Jordan|preview\.galley\.invalid|data-g-/);
+});
 it('connections can only point at public hosts or the exact sandbox', async () => {
   const add = (base_url: string, extra = {}) => admin('POST', '/v1/connections', { provider: 'braze', name: 'x', base_url, credentials: { apiKey: 'k' }, ...extra });
   const port = new URL(w.sandbox).port;
