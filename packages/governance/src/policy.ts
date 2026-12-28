@@ -1,8 +1,8 @@
-import { elementText, mergePatch, richText, type BrandBook, type Doc, type Element, type ElementPatch, type LibraryConfig, type ModuleDef, type ModuleInstance, type RichBlock, type TrackingParam } from '@galley/ast';
+import { PERSON_PHOTO, PERSON_URL, elementText, mergePatch, type Channel, richText, type BrandBook, type Doc, type Element, type ElementPatch, type LibraryConfig, type ModuleDef, type ModuleInstance, type RichBlock, type TrackingParam } from '@galley/ast';
 import type { Declined } from './errors.js';
 import { prohibitedTerms } from './voice.js';
 
-export interface PolicyContext { brand: BrandBook; library: LibraryConfig; modules: ModuleDef[] }
+export interface PolicyContext { brand: BrandBook; library: LibraryConfig; modules: ModuleDef[]; /** What kind of document is being checked. Details about a person are allowed in signatures only. */ channel?: Channel }
 const g = (rule: string, path: string, message: string, attempted?: unknown, allowed?: unknown): Declined => ({ code: 'GUARDRAIL_VIOLATION', rule, path, message, attempted, allowed });
 export const locked = (path: string, message: string): Declined => ({ code: 'LOCKED_CONTENT', rule: 'locked', path, message });
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -13,6 +13,7 @@ export const SYSTEM_URL = /^\{\{system\.(unsubscribe|view_in_browser)\}\}$/;
 export function checkUrl(url: string, path: string, el: Element, ctx: PolicyContext): Declined[] {
   if (url === '') return [];
   if (/^(mailto|tel):/i.test(url) || SYSTEM_URL.test(url)) return [];
+  if (ctx.channel === 'signature' && PERSON_URL.test(url)) return [];
   let u: URL;
   try { u = new URL(url.replace(TOKEN, 'token')); } catch { return [g('url-invalid', path, `"${url}" is not a valid absolute URL.`, url)]; }
   if (u.protocol !== 'https:') return [g('url-insecure', path, 'Links must use https.', url)];
@@ -24,7 +25,7 @@ export function checkUrl(url: string, path: string, el: Element, ctx: PolicyCont
 }
 
 export function imageAllowed(src: string, ctx: PolicyContext): boolean {
-  if (/^asset:[A-Za-z0-9_-]+$/.test(src)) return true;
+  if (/^asset:[A-Za-z0-9_-]+$/.test(src) || (ctx.channel === 'signature' && src === PERSON_PHOTO)) return true;
   try { const u = new URL(src); return u.protocol === 'https:' && ctx.brand.allowedDomains.some((d) => u.hostname === d || u.hostname.endsWith(`.${d}`)); } catch { return false; }
 }
 
