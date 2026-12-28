@@ -11,6 +11,8 @@ const slug = (s: string) => s.normalize('NFKD').replace(/[^\w]+/g, '-').replace(
 const tagOf = (p: Package) => `galley-${sha256(JSON.stringify([p.html, p.subject])).slice(0, 12)}`;
 const NOTES = ['Mailgun templates hold no plain-text version. When sending, add t:text=yes so Mailgun makes one from the HTML.'];
 
+const ACTIVE = 'The first version is active in Mailgun at once, so anything that sends this template uses it. Galley sends nothing.', LATER = 'A new template’s first version is active in Mailgun at once. Later versions wait until you make them active. Galley sends nothing.';
+
 /**
  * Stores a template, or a new version of one, in a Mailgun domain. It calls the template addresses only and never sends.
  * A template's first version is live at once, because Mailgun always makes it so. A later one waits for a person to make it active.
@@ -43,14 +45,14 @@ export function mailgun(cfg: ConnectionConfig): EmailConnector {
   };
   return {
     provider: 'mailgun',
-    async preflight() { await call(new Client(cfg), { method: 'GET', path: `${root}?limit=1` }); return { missing: [], notes: [...NOTES] }; },
+    async preflight() { await call(new Client(cfg), { method: 'GET', path: `${root}?limit=1` }); return { missing: [], notes: [LATER, ...NOTES] }; },
     async deploy({ name, package: p, externalId }) {
       const c = new Client(cfg);
       if (externalId) return { externalId, status: 'updated', notes: [...(await addVersion(c, externalId, p)), ...NOTES], requests: c.log };
       const id = slug(name), r = await call(c, { method: 'POST', path: root, multipart: form({ name: id, description: `${name} (from Galley)`.slice(0, 250), createdBy: 'Galley', template: p.html, tag: tagOf(p), comment: 'From Galley', headers: headers(p) }) });
       // The name holds the campaign's own ID, so a template that is already there came from an earlier try.
       if (r.status === 409) return { externalId: id, status: 'updated', notes: [...(await addVersion(c, id, p)), ...NOTES], requests: c.log };
-      return { externalId: String(r.json?.template?.name ?? id), status: 'created', notes: [...NOTES], requests: c.log };
+      return { externalId: String(r.json?.template?.name ?? id), status: 'created', notes: [ACTIVE, ...NOTES], requests: c.log };
     },
     async read(id) {
       // A new version is not live yet, so this reads the newest one rather than the active one.

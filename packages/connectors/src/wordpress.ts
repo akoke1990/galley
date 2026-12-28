@@ -20,8 +20,8 @@ const count = (html: string, tag: string) => html.match(new RegExp(`<${tag}[\\s>
 export function wordpress(cfg: ConnectionConfig): CmsConnector {
   const k = cfg.credentials, auth = { Authorization: `Basic ${Buffer.from(`${k.username ?? ''}:${k.applicationPassword ?? ''}`).toString('base64')}` };
   // `rest_route` works whatever link style the site uses, unlike /wp-json.
-  const call = async (c: Client, method: string, route: string, json?: unknown, also: number[] = []): Promise<Res> => {
-    const r = await c.request({ method, url: c.base(`/?${new URLSearchParams({ rest_route: `/wp/v2${route}`, context: 'edit' })}`), headers: auth, ...(json ? { json } : {}) });
+  const call = async (c: Client, method: string, route: string, json?: unknown, also: number[] = [], query: Record<string, string> = {}): Promise<Res> => {
+    const r = await c.request({ method, url: c.base(`/?${new URLSearchParams({ rest_route: `/wp/v2${route}`, context: 'edit', ...query })}`), headers: auth, ...(json ? { json } : {}) });
     c.log[c.log.length - 1] = { method, path: `/wp/v2${route}`, status: r.status };
     if ((r.status >= 200 && r.status < 300 && r.json && typeof r.json === 'object') || also.includes(r.status)) return r;
     if (r.status === 401) throw c.error(401, r.json?.code, 'WordPress sign-in failed. Check the user name and application password, and that the site does not block application passwords.');
@@ -34,7 +34,9 @@ export function wordpress(cfg: ConnectionConfig): CmsConnector {
   const allowed = async (c: Client) => {
     const can = (await call(c, 'GET', '/users/me')).json.capabilities ?? {};
     if (!can.edit_pages) throw c.error(403, 'NO_PAGES', `The WordPress user “${k.username}” may not edit pages. Use an Editor or Administrator.`);
-    if (!can.unfiltered_html) throw c.error(403, 'NO_HTML', `WordPress removes styles and forms from pages saved by “${k.username}”, so the page would not look as approved. Use a user with the unfiltered_html right: an Editor or Administrator, or on a multisite network a network administrator.`);
+    // The role alone does not settle it: DISALLOW_UNFILTERED_HTML and multisite networks take the right away later. WordPress shows the real answer on any page it returns.
+    const [any] = (await call(c, 'GET', '/pages', undefined, [], { per_page: '1', status: 'any' })).json as { _links?: Record<string, unknown> }[];
+    if (!can.unfiltered_html || (any?._links && !Object.keys(any._links).some((l) => l.endsWith('action-unfiltered-html')))) throw c.error(403, 'NO_HTML', `WordPress removes styles and forms from pages saved by “${k.username}”, so the page would not look as approved. Use a user with the unfiltered_html right: an Editor or Administrator, or on a multisite network a network administrator. If this user already is one, the site may set DISALLOW_UNFILTERED_HTML.`);
   };
   return {
     provider: 'wordpress',

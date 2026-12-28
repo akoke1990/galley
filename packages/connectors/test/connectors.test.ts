@@ -49,7 +49,7 @@ describe.each(EMAIL)('%s', (p) => {
 
 describe('vendor rules', () => {
   it('mailgun: a new version is saved but never made live, and the same content is stored once', async () => {
-    const c = emailConnector(cfg('mailgun')), a = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun') }); expect(a).toMatchObject({ externalId: 'spring-rates-ab12cd34', status: 'created' }); expect(a.notes!.join()).not.toMatch(/not live/);
+    const c = emailConnector(cfg('mailgun')), a = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun') }); expect(a).toMatchObject({ externalId: 'spring-rates-ab12cd34', status: 'created' }); expect(a.notes![0]).toMatch(/first version is active in Mailgun at once/);
     const b = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun', 'Second'), externalId: a.externalId }); expect(b.notes![0]).toMatch(/saved but not live/); await c.deploy({ name: 'x', package: pkg('mailgun', 'Second'), externalId: a.externalId });
     const t = (await state('mailgun')).items.find((x: any) => x.name === a.externalId); expect(t.versions.map((v: any) => v.active)).toEqual([true, false]); expect(t.versions[1].headers).toEqual({ Subject: 'Subject Second', From: 'Acme Global Financial <news@acme.example>' });
     expect([...a.requests, ...b.requests].every((r) => r.path.includes('/templates'))).toBe(true);
@@ -63,7 +63,7 @@ describe('vendor rules', () => {
     expect(await fails(c.deploy({ name: 'x', package: pkg('mailgun', 'one more'), externalId }))).toMatchObject({ vendorCode: 'TOO_MANY_VERSIONS', message: expect.stringMatching(/already has 40 versions/) });
   });
   it('mailgun: preflight checks the key and domain and says what templates leave out', async () => {
-    expect(await emailConnector(cfg('mailgun')).preflight(pkg('mailgun'))).toMatchObject({ missing: [], notes: [expect.stringMatching(/t:text=yes/)] }); expect(await fails(emailConnector(cfg('mailgun', { settings: { domain: 'other.example' } })).preflight(pkg('mailgun')))).toMatchObject({ status: 404 });
+    expect(await emailConnector(cfg('mailgun')).preflight(pkg('mailgun'))).toMatchObject({ missing: [], notes: [expect.stringMatching(/first version.*active/), expect.stringMatching(/t:text=yes/)] }); expect(await fails(emailConnector(cfg('mailgun', { settings: { domain: 'other.example' } })).preflight(pkg('mailgun')))).toMatchObject({ status: 404 });
   });
   it('reuses a token instead of signing in on each call', async () => {
     const c = emailConnector(cfg('sfmc')), a = await c.deploy({ name: `Cache ${++seq}`, package: pkg('sfmc') }), b = await c.deploy({ name: `Cache ${++seq}`, package: pkg('sfmc') });
@@ -208,7 +208,7 @@ describe('wordpress', () => {
     await set(a.externalId, { status: 'pending' }); expect((await wp().deploy({ name: 'x', page: page('Two'), externalId: a.externalId })).externalId).toBe(a.externalId); expect((await wp().read(a.externalId)).status).toBe('pending');
   });
   it('leaves a live page alone', async () => { const a = await wp().deploy({ name: 'x', page: page('One') }); await set(a.externalId, { status: 'publish' }); const b = await wp().deploy({ name: 'x', page: page('Two'), externalId: a.externalId }); expect(b.externalId).not.toBe(a.externalId); expect(b.notes![0]).toMatch(/live in WordPress/); expect((await wp().read(a.externalId)).html).toContain('One'); });
-  it('refuses a user whose pages would lose their styles, before saving', async () => { const n = (await items()).length; for (const u of ['limited', 'author']) { await fails(wp(u).preflight(page())); await fails(wp(u).deploy({ name: 'x', page: page() })); } expect((await items()).length).toBe(n); });
+  it('refuses a user whose pages would lose their styles, before saving', async () => { await wp().deploy({ name: 'x', page: page() }); const n = (await items()).length; for (const u of ['limited', 'locked', 'author']) { await fails(wp(u).preflight(page())); await fails(wp(u).deploy({ name: 'x', page: page() })); } expect((await items()).length).toBe(n); });
   it('reports markup that went missing and keeps the page ID for the next try', async () => {
     // Stands in for a security plugin that edits what is saved.
     const real = http.createServer(async (q, r) => { const chunks: Buffer[] = []; for await (const c of q) chunks.push(c as Buffer); const body = Buffer.concat(chunks).toString().replace(/<form><\/form>/, ''); const x = await fetch(sb.url + q.url, { method: q.method!, headers: { authorization: q.headers.authorization!, 'content-type': 'application/json' }, ...(body ? { body } : {}) }); r.writeHead(x.status, { 'content-type': 'application/json' }); r.end(await x.text()); });

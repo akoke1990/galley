@@ -18,7 +18,16 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const page = (copy = COPY): WebPage => ({ title: 'Terms & "plans"', description: 'Compare them.', lang: 'en-US', html: `<div class="galley-page" lang="en-US">\n<style>.galley-page h1{color:#0b5637}@media(max-width:719px){.galley-page .row{grid-template-columns:1fr!important}}</style>\n<section style="background-color:#FFFFFF"><div class="in"><div class="row" style="display:grid;grid-template-columns:minmax(0,1fr)"><h1>${esc(copy)}</h1><details><summary>Who?</summary><p>All.</p></details><form method="post" action="https://www.acme.example/lead"><label for="e">Email</label><input type="email" id="e" name="email" required><select name="s"><option>One</option></select><button type="submit">Send</button></form></div></div></section>\n<script>document.querySelectorAll('.carousel').forEach(function(c){c.scrollBy({left:1})})</script>\n</div>` });
 const fails = async (p: Promise<unknown>) => { try { await p; } catch (e) { expect(e).toBeInstanceOf(ConnectorError); return e as ConnectorError; } throw new Error('expected a failure'); };
 
-describe.skipIf(!url)('a real WordPress', () => {
+/** Set WP_LIVE_LOCKED=1 when the site has DISALLOW_UNFILTERED_HTML. Then only this part runs. */
+const locked = !!process.env.WP_LIVE_LOCKED;
+it.skipIf(!url || !locked)('a site that takes the right from everyone is refused before saving, though the role still claims it', async () => {
+  expect((await raw('admin', 'GET', '/users/me')).capabilities.unfiltered_html).toBe(true); const count = async () => (await raw('admin', 'GET', '/pages')).length, before = await count();
+  for (const u of ['admin', 'editor']) { expect(await fails(cmsConnector(cfg(u)).preflight(page()))).toMatchObject({ vendorCode: 'NO_HTML' }); expect(await fails(cmsConnector(cfg(u)).deploy({ name: 'x', page: page() }))).toMatchObject({ vendorCode: 'NO_HTML' }); } expect(await count()).toBe(before);
+  // With no page to look at, the check after saving is what catches it.
+  for (;;) { const all = await (await fetch(`${url}/?rest_route=/wp/v2/pages&context=edit&status=any,trash&per_page=100`, { headers: { authorization: `Basic ${Buffer.from(`admin:${users.admin}`).toString('base64')}` } })).json() as { id: number }[]; if (!all.length) break; for (const p of all) await raw('admin', 'DELETE', `/pages/${p.id}`); }
+  expect(await fails(cmsConnector(cfg('admin')).deploy({ name: 'x', page: page() }))).toMatchObject({ vendorCode: 'MARKUP_CHANGED', externalId: expect.stringMatching(/^\d+$/), message: expect.stringMatching(/removed: style, script, form/) });
+});
+describe.skipIf(!url || locked)('a real WordPress', () => {
   it.each(['admin', 'editor'])('%s: keeps the page exactly, and shows the words exactly', async (user) => {
     const c = cmsConnector(cfg(user)), r = await c.deploy({ name: 'x', page: page() }); expect(r.status).toBe('created'); expect(r.notes!.join(' ')).not.toMatch(/changes how the page shows/);
     const got = await raw(user, 'GET', `/pages/${r.externalId}`); expect(got.status).toBe('draft'); expect(got.title.raw).toBe('Terms & "plans"'); expect(got.content.rendered).toContain('<style>.galley-page h1'); expect(got.content.rendered).not.toMatch(/&#8217;|&#8220;|&#8211;|&#8230;|wp-smiley|class="gallery/);

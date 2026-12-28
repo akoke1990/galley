@@ -61,7 +61,7 @@ Slack, Asana and HubSpot need a client ID. The addresses for Braze, Contentful, 
 
 An email platform like the others: approved email only, stored as a template, never sent. Choose the region your account uses, and enter the sending domain and an API key that may manage templates.
 
-- The first deploy creates a template named after the campaign. Its first version is live at once, because Mailgun always makes it so. Nothing is sent by that.
+- The first deploy creates a template named after the campaign. Its first version is active at once, because Mailgun always makes it so. Nothing is sent by that, but anything already set to send this template would use it. The Release page says so.
 - Later deploys add a version and do not make it active. The Release page says which version to activate in Mailgun. The same content is never stored twice.
 - Mailgun allows 40 versions of a template. Galley stops there and asks for old ones to be deleted.
 
@@ -98,16 +98,16 @@ An approved landing page can go to your website as a draft. The same rule holds 
 What happens there:
 
 - The page is saved as one Custom HTML block. Its styles apply inside its own wrapper only, so they cannot change the rest of the site.
-- Before saving, Galley checks that the user may keep unfiltered HTML. Without that right, WordPress removes styles, scripts and forms and leaves the style code on the page as text. Galley refuses instead. On a multisite network only network administrators have the right, and `DISALLOW_UNFILTERED_HTML` takes it from everyone.
+- Before saving, Galley checks that the user may keep unfiltered HTML. Without that right, WordPress removes styles, scripts and forms and leaves the style code on the page as text. Galley refuses instead. This includes sites that set `DISALLOW_UNFILTERED_HTML`, which takes the right from everyone, although WordPress only shows that on an existing page. On a site with no pages yet, the comparison after saving catches it.
 - After saving, Galley compares what WordPress kept with what was approved. If anything is missing, the deployment is marked failed and says what was removed. The draft stays, and the next try mends it.
 - WordPress normally changes plain text when it shows a page: it curls quotes, turns `--` into a dash and `:)` into a picture, and runs `[text in brackets]` as a shortcode. Galley writes those characters as codes, so visitors read the approved words. If a plugin still changes the text, the Release page says so.
 - Later deploys update the draft. WordPress keeps the earlier text as a revision, including edits someone made there. If the page is live, scheduled or private, Galley leaves it alone and makes a new draft.
 
 Pages with audience versions or email links, such as unsubscribe, are refused, because a website shows everyone the same page. Personal details become their fallback. WordPress has no field for the page description, so the Release page shows it for you to add in your search plugin. Pictures keep loading from Galley's address, so that address must be public. The approved content is fixed, but the theme around it is not: preview the draft before publishing.
 
-**Tested** on 2026-12-28 with WordPress 6.9.4 in Docker and the Twenty Twenty-Five theme: Administrator, Editor, Author and an Editor without `unfiltered_html`. **Not tested:** a hosted site, multisite, other themes, and security or page-builder plugins.
+**Tested** on 2026-12-28 with WordPress 6.9.4 in Docker and the Twenty Twenty-Five theme: Administrator, Editor, Author, an Editor without `unfiltered_html`, and a site with `DISALLOW_UNFILTERED_HTML`. **Not tested:** a hosted site, multisite, other themes, and security or page-builder plugins.
 
-To run it again, start a WordPress with `WP_ENVIRONMENT_TYPE` set to `local`, create the four users with an application password each, then:
+To run it again, start a WordPress with `WP_ENVIRONMENT_TYPE` set to `local`, create the four users with an application password each, then run the command below. It adds test pages. With `DISALLOW_UNFILTERED_HTML` set, add `WP_LIVE_LOCKED=1`, which deletes every page on the site.
 
 ```
 WP_LIVE_URL=http://127.0.0.1:5980 WP_LIVE_USERS="admin=…,editor=…,author=…,limited=…" pnpm --filter @galley/api exec vitest run test/wordpress.live.test.ts
