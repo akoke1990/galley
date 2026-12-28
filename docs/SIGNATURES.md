@@ -156,7 +156,7 @@ An add-in asks Galley for the signature whenever someone starts a new message, a
 
 The file changes only if Galley's address or the application ID does. A changed file needs an admin's consent again.
 
-**Who may fetch what.** The add-in sends a Microsoft sign-in token and nothing else about the person. It asks for one through [nested app authentication](https://learn.microsoft.com/en-us/office/dev/add-ins/develop/enable-nested-app-authentication-in-your-add-in), which Microsoft recommends, and falls back to the older Office token. Galley checks the token's signature, issuer, directory, audience, scope and dates, and answers only with that person's own signature. It identifies people by their permanent object ID. If you have read people from Entra ID, that ID is the only thing that counts. Otherwise the user name finds the person once, which is recorded in the audit log, and the ID is used from then on. People whose user name differs from their email address are then not found, so reading Entra ID is the better choice.
+**Who may fetch what.** The add-in sends a Microsoft sign-in token and nothing else about the person. It asks for one through [nested app authentication](https://learn.microsoft.com/en-us/office/dev/add-ins/develop/enable-nested-app-authentication-in-your-add-in), which Microsoft recommends, and falls back to the older Office token. Each company's add-in has its own address, and only that company's people are looked up there. Galley checks the token's signature, issuer, directory, audience, scope and dates, and answers only with that person's own signature. It identifies people by their permanent object ID. If you have read people from Entra ID, that ID is the only thing that counts. Otherwise the user name finds the person once, which is recorded in the audit log, and the ID is used from then on. People whose user name differs from their email address are then not found, so reading Entra ID is the better choice.
 
 **When Galley cannot be reached**, the message is never blocked. The add-in gives up after 8 seconds, and a late answer is ignored. Outlook's own signature is switched off only once Galley's has arrived, so it stays if nothing comes.
 
@@ -169,9 +169,9 @@ The file changes only if Galley's address or the application ID does. A changed 
 | Mac | The new Outlook interface only. |
 | iPhone, iPad, Android | Version 4.2352.0 or later. In a reply, the signature appears when the reply is opened to the full screen. Starting a message from the iOS share menu does not start the add-in. Time is limited to 60 seconds. |
 | Without a connection | Add-ins do not start at all. Outlook uses its own signature. |
-| Gmail or Outlook.com accounts added to Outlook | Not covered. The add-in belongs to the company's Microsoft 365 accounts. |
+| Gmail and other non-Microsoft accounts added to Outlook | Not covered. Microsoft supports no add-ins there, except for some accounts on Mac, and Galley has no Microsoft sign-in to check. |
 
-Nested app authentication needs roughly: Windows build 2409 (Microsoft 365), Mac 16.89, phones 4.2433. Older versions use the fallback. Drafts that are opened again are left alone, and a message sent from a shared mailbox gets the signature of the person signed in. Outlook accepts 30,000 characters. In plain-text messages the add-in puts the plain-text version.
+Nested app authentication needs roughly: Windows build 2409 (Microsoft 365), Mac 16.89, phones 4.2433. Older versions use the fallback. Drafts that are opened again are left alone. The add-in does not ask to work in shared mailboxes or in someone else’s mailbox, and it does not react when someone changes the **From** address of a message. Outlook accepts 30,000 characters. In plain-text messages the add-in puts the plain-text version.
 
 ## Privacy
 

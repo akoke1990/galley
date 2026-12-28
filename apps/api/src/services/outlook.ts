@@ -23,12 +23,13 @@ export class OutlookService {
   /**
    * The signature for whoever Microsoft says is signed in to Outlook, or null when there is none for them. An address the
    * add-in merely claims is never enough: the directory, audience, scope and signature of the token are all checked.
+   * The company comes from the address its own admin deployed, not from the token's IDs, which are public and which another
+   * company here could type into its settings.
    */
-  async signatureFor(token: string, client = ''): Promise<Signature | null> {
+  async signatureFor(key: string, token: string, client = ''): Promise<Signature | null> {
     let claims: Record<string, unknown>; try { claims = decodeJwt(token); } catch { throw refused(); }
     const aud = String(claims.aud ?? '').toLowerCase(), tid = String(claims.tid ?? '').toLowerCase(); if (!GUID.test(aud) || !GUID.test(tid)) throw refused();
-    // Unverified values only choose which company's settings to check against. Nothing is trusted until the signature is.
-    const [conf] = await this.d.db.select().from(t.signatureSettings).where(sql`${t.signatureSettings.outlook}->>'clientId' = ${aud} and ${t.signatureSettings.outlook}->>'directoryId' = ${tid}`); if (!conf?.outlook) throw refused();
+    const conf = (await this.companies()).find((c) => c.key === key); if (!conf || conf.outlook.clientId !== aud || conf.outlook.directoryId !== tid) throw refused();
     // Anyone can make a token in the sandbox, so its directory counts only while everything runs on this computer.
     if (tid === SANDBOX_ENTRA.directoryId && !isSandboxOutlook(this.d.env, conf.outlook)) throw refused();
     if (!this.keys.has(tid)) this.keys.set(tid, this.keysFor(tid));
@@ -114,13 +115,13 @@ export class OutlookService {
 `;
   }
   /** The script one company's add-in runs. Its IDs are inside, because classic Outlook has nowhere else to read them from. */
-  async script(key: string): Promise<string> { const c = await this.byKey(key); return outlookScript({ api: this.d.env.API_URL, host: new URL(this.d.env.API_URL).host, ...c }, await signInLibrary().catch(() => '')); }
+  async script(key: string): Promise<string> { const c = await this.byKey(key); return outlookScript({ address: this.address(key), host: new URL(this.d.env.API_URL).host, ...c }, await signInLibrary().catch(() => '')); }
   async page(key: string): Promise<string> { await this.byKey(key); return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Company signature</title><script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script><script src="${x(this.address(key))}/run.js"></script></head><body><p>This page adds your company signature to messages. There is nothing to do here.</p></body></html>`; }
   /** Classic Outlook on Windows lets only the scripts listed here sign people in. */
   async allowed(): Promise<string[]> { return (await this.companies()).map((c) => `${this.address(c.key)}/run.js`); }
   address = (key: string) => `${this.d.env.API_URL}/outlook/${key}`;
   /** The add-in's permanent ID for one company, also its address. Never changes, because a changed file needs an admin's consent again. */
   keyOf(tenantId: string): string { const h = createHash('sha256').update(`galley-outlook:${tenantId}:${this.d.env.API_URL}`).digest('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; }
-  private async companies() { return (await this.d.db.select().from(t.signatureSettings).where(isNotNull(t.signatureSettings.outlook))).map((s) => ({ key: this.keyOf(s.tenantId), ...s.outlook! })); }
-  private async byKey(key: string) { const c = (await this.companies()).find((x) => x.key === key); if (!c) throw new GalleyError('NOT_FOUND', 'There is no add-in at this address.'); return { clientId: c.clientId, directoryId: c.directoryId }; }
+  private async companies() { return (await this.d.db.select().from(t.signatureSettings).where(isNotNull(t.signatureSettings.outlook))).map((s) => ({ ...s, key: this.keyOf(s.tenantId), outlook: s.outlook! })); }
+  private async byKey(key: string) { const c = (await this.companies()).find((x) => x.key === key); if (!c) throw new GalleyError('NOT_FOUND', 'There is no add-in at this address.'); return c.outlook; }
 }

@@ -23,7 +23,7 @@ const settled = async (id: string) => { for (let i = 0; i < 400; i++) { const r 
 const roll = async (audience: string) => { const r = await brand('POST', '/v1/signatures/rollouts', { audience }); expect(r.status, JSON.stringify(r.body)).toBe(202); return settled(r.body.data.id); };
 const states = async () => Object.fromEntries(((await brand('GET', '/v1/signatures/status')).body.data as any[]).map((x) => [x.email.split('@')[0], x]));
 const plan = async (audience: string) => (await brand('POST', '/v1/signatures/rollouts/plan', { audience })).body.data, reasons = (p: any) => (p.held as any[]).map((h) => h.reason).join(' ');
-const oid = (n: string) => `5a4db0c5-0000-4000-9000-000000000${n}`, ask = async (n: string, claims = {}, client = 'OutlookWebApp/OfficeOnline') => w.anon('GET', `/outlook/signature?with=${encodeURIComponent(client)}`, undefined, { authorization: `Bearer ${(await box('/entra/_user-token', { oid: oid(n), claims })).token}` });
+const oid = (n: string) => `5a4db0c5-0000-4000-9000-000000000${n}`, ask = async (n: string, claims = {}, client = 'OutlookWebApp/OfficeOnline') => w.anon('GET', `/outlook/${w.s.outlook.keyOf(w.seeded.tenantId)}/signature?with=${encodeURIComponent(client)}`, undefined, { authorization: `Bearer ${(await box('/entra/_user-token', { oid: oid(n), claims })).token}` });
 const read = async (connection_id: string) => { const p = (await brand('POST', '/v1/people/imports/connection', { connection_id })).body.data; await brand('POST', `/v1/people/imports/${p.id}/apply`); return Object.fromEntries(p.changes.map((c: any) => [c.email.split('@')[0], c])); };
 
 beforeAll(async () => {
@@ -246,8 +246,16 @@ describe('Outlook', () => {
   it('gives each person their own signature and nobody else’s', async () => {
     await roll('pilot'); expect((await ask('102')).body.html).toContain('Felix Brandt'); await roll('everyone'); const p = await ask('103', { preferred_username: 'felix.brandt@acme.example' }, 'Outlook/PC'); expect(p.body.html).toContain('Priyanka'); expect(p.body.html).not.toContain('Felix'); expect((await states())['priyanka.raghunathan-whitcombe'].outlook.fetched_with).toBe('Classic Outlook on Windows');
     // The company has read Entra ID, so a known user name with an unknown account is not enough.
-    expect((await ask('999', { preferred_username: 'felix.brandt@acme.example' })).status).toBe(204); expect((await ask('901')).status).toBe(204); expect((await w.anon('GET', '/outlook/signature?email=felix.brandt@acme.example')).status).toBe(401);
+    expect((await ask('999', { preferred_username: 'felix.brandt@acme.example' })).status).toBe(204); expect((await ask('901')).status).toBe(204); expect((await w.anon('GET', `/outlook/${w.s.outlook.keyOf(w.seeded.tenantId)}/signature?email=felix.brandt@acme.example`)).status).toBe(401);
     for (const c of [{ aud: clientId }, { tid: directoryId }, { iss: 'https://evil.example' }, { scp: 'other' }, { exp: 1 }, { badSignature: true }]) expect((await ask('102', c)).status, JSON.stringify(c)).toBe(401);
+  });
+  it('never answers one company’s people from another company that typed in the same IDs', async () => {
+    const [other] = await w.d.db.insert(t.tenants).values({ name: 'Other company', slug: 'other-company' }).returning(), [conf] = await w.d.db.select().from(t.signatureSettings).where(eq(t.signatureSettings.tenantId, w.seeded.tenantId));
+    await w.d.db.insert(t.signatureSettings).values({ tenantId: other!.id, outlook: conf!.outlook }); await w.d.db.insert(t.employees).values({ tenantId: other!.id, email: 'felix.brandt@acme.example', sources: {} });
+    try {
+      const { token } = await box('/entra/_user-token', { oid: oid('102') }), theirs = w.s.outlook.keyOf(other!.id); expect((await ask('102')).body.html).toContain('Felix Brandt'); expect(await w.s.outlook.signatureFor(theirs, token)).toBeNull(); expect((await ask('102')).body.html).toContain('Felix Brandt');
+      expect((await w.anon('GET', `/outlook/${directoryId}/signature`, undefined, { authorization: `Bearer ${token}` })).status).toBe(401); await w.d.db.update(t.signatureSettings).set({ outlook: { directoryId, clientId } }).where(eq(t.signatureSettings.tenantId, other!.id)); await expect(w.s.outlook.signatureFor(theirs, token)).rejects.toThrow('prove');
+    } finally { await w.d.db.delete(t.employees).where(eq(t.employees.tenantId, other!.id)); await w.d.db.delete(t.signatureSettings).where(eq(t.signatureSettings.tenantId, other!.id)); }
   });
   it('stops offering without claiming to have changed Outlook, and refuses someone who left', async () => {
     const id = (await find('hana.kimura')).id; expect((await ask('107')).status).toBe(200); const n = (await w.pool.query('select count(*) from audit_log')).rows[0].count; await ask('107'); expect((await w.pool.query('select count(*) from audit_log')).rows[0].count).toBe(n);
@@ -255,29 +263,29 @@ describe('Outlook', () => {
     const felix = (await find('felix.brandt')).id; await brand('PATCH', `/v1/people/${felix}`, { left: true }); expect((await ask('102')).status).toBe(204); await brand('PATCH', `/v1/people/${felix}`, { left: false });
   });
   it('trusts the sandbox only while everything runs on this computer', async () => {
-    const away = new OutlookService({ ...w.d, env: { ...w.d.env, WEB_URL: 'https://galley.acme-mail.com' } }, w.s.signatures), token = (await box('/entra/_user-token', { oid: oid('103') })).token; expect(await w.s.outlook.signatureFor(token)).not.toBeNull(); await expect(away.signatureFor(token)).rejects.toThrow('prove');
+    const away = new OutlookService({ ...w.d, env: { ...w.d.env, WEB_URL: 'https://galley.acme-mail.com' } }, w.s.signatures), token = (await box('/entra/_user-token', { oid: oid('103') })).token, key = w.s.outlook.keyOf(w.seeded.tenantId); expect(await w.s.outlook.signatureFor(key, token)).not.toBeNull(); await expect(away.signatureFor(key, token)).rejects.toThrow('prove');
     const { WEB_URL } = w.d.env; w.d.env.WEB_URL = 'https://galley.acme-mail.com'; try { await expect(w.s.employees.saveSettings(w.seeded.actors.admin!, { outlook: { directoryId: sandbox.directory_id, clientId: sandbox.client_id } })).rejects.toThrow('sandbox’s directory'); } finally { w.d.env.WEB_URL = WEB_URL; }
   });
   it('makes a manifest for desktop, web and phones, and refuses one for a local address', async () => {
     expect((await admin('GET', '/v1/signatures/outlook/manifest')).status).toBe(409); expect((await brand('GET', '/v1/signatures/outlook/manifest')).status).toBe(403);
     const o = new OutlookService({ ...w.d, env: { ...w.d.env, API_URL: 'https://galley.acme-mail.com', WEB_URL: 'https://galley.acme-mail.com' } }, w.s.signatures), xml = await o.manifest(w.seeded.actors.admin!), key = o.keyOf(w.seeded.tenantId);
     expect(xml).toContain('<Permissions>ReadWriteItem</Permissions>'); expect(xml.match(/Type="OnNewMessageCompose"/g)).toHaveLength(2); expect(xml).toContain('<MobileFormFactor>'); expect(xml).toContain('<bt:Sets DefaultMinVersion="1.5">'); expect(xml).toContain(`<Resource>api://galley.acme-mail.com/${SANDBOX_ENTRA.clientId}</Resource>`); expect(xml).toContain(`https://galley.acme-mail.com/outlook/${key}/run.js`); expect(xml).not.toContain('localhost'); expect(await o.manifest(w.seeded.actors.admin!)).toBe(xml);
-    const mine = w.s.outlook.keyOf(w.seeded.tenantId); expect((await w.anon('GET', '/.well-known/microsoft-officeaddins-allowed.json')).body.allowed).toEqual([`${w.d.env.API_URL}/outlook/${mine}/run.js`]); expect((await w.anon('GET', `/outlook/${mine}/run.html`)).raw.toString()).toContain('office.js'); expect((await w.anon('GET', `/outlook/${directoryId}/run.js`)).status).toBe(404); expect((await w.anon('GET', '/outlook/icon-80.png')).headers['content-type']).toBe('image/png');
+    const mine = w.s.outlook.keyOf(w.seeded.tenantId); expect((await w.anon('GET', '/.well-known/microsoft-officeaddins-allowed.json')).body.allowed).toEqual([`${w.d.env.API_URL}/outlook/${mine}/run.js`]); const page = await w.anon('GET', `/outlook/${mine}/run.html`); expect(page.raw.toString()).toContain('office.js'); /* Outlook on the web shows it in a frame and it loads Microsoft’s script. */ expect(page.headers['x-frame-options']).toBeUndefined(); expect(page.headers['content-security-policy']).toBeUndefined(); expect((await w.anon('GET', `/outlook/${directoryId}/run.js`)).status).toBe(404); expect((await w.anon('GET', '/outlook/icon-80.png')).headers['content-type']).toBe('image/png');
   });
   it('finds someone by user name once when Entra ID was never read, and by Microsoft’s ID from then on', async () => {
     const [conf] = await w.d.db.select().from(t.signatureSettings); await w.d.db.update(t.signatureSettings).set({ syncedAt: { hr: 'x' } }); const all = await w.d.db.select().from(t.employees); for (const e of all) { const { entra: _gone, ...rest } = e.sources; await w.d.db.update(t.employees).set({ sources: rest }).where(eq(t.employees.id, e.id)); }
     const good = await generateKeyPair('RS256'), jwk = { ...(await exportJWK(good.publicKey)), kid: 'k', alg: 'RS256' }, o = new OutlookService(w.d, w.s.signatures, () => createLocalJWKSet({ keys: [jwk] })), at = { directory_id: directoryId, client_id: clientId };
     const token = (c: Record<string, unknown> = {}) => new SignJWT({ aud: clientId, iss: `https://login.microsoftonline.com/${directoryId}/v2.0`, tid: directoryId, oid: real, scp: 'access_as_user', preferred_username: 'Priyanka.Raghunathan-Whitcombe@acme.example', ...c }).setProtectedHeader({ alg: 'RS256', kid: 'k' }).setIssuedAt().setExpirationTime('5m').sign(good.privateKey);
-    expect((await brand('PATCH', '/v1/people/settings', { outlook: at })).status).toBe(403); expect((await admin('PATCH', '/v1/people/settings', { outlook: at })).status).toBe(200); expect(await o.signatureFor(await token())).toBeNull(); // Offered in the sandbox, not in the real Outlook.
+    expect((await brand('PATCH', '/v1/people/settings', { outlook: at })).status).toBe(403); expect((await admin('PATCH', '/v1/people/settings', { outlook: at })).status).toBe(200); expect(await o.signatureFor(o.keyOf(w.seeded.tenantId), await token())).toBeNull(); // Offered in the sandbox, not in the real Outlook.
     await w.d.db.update(t.signatureMailboxes).set({ service: 'outlook' }).where(eq(t.signatureMailboxes.service, 'outlook:sandbox'));
-    expect((await o.signatureFor(await token()))!.html).toContain('Priyanka'); expect(await o.signatureFor(await token({ oid: 'bbbbbbbb-1111-4222-8333-dddddddddddd' }))).toBeNull(); expect((await o.signatureFor(await token({ preferred_username: 'renamed@acme.example' })))!.html).toContain('Priyanka');
-    expect((await w.pool.query("select count(*)::int n from audit_log where action = 'person.outlook_linked'")).rows[0].n).toBe(1); await brand('PATCH', `/v1/people/${(await find('felix.brandt')).id}`, { pilot: true }); expect((await plan('pilot')).held.map((h: any) => h.reason).join()).toContain('would not load');
+    expect((await o.signatureFor(o.keyOf(w.seeded.tenantId), await token()))!.html).toContain('Priyanka'); expect(await o.signatureFor(o.keyOf(w.seeded.tenantId), await token({ oid: 'bbbbbbbb-1111-4222-8333-dddddddddddd' }))).toBeNull(); expect((await o.signatureFor(o.keyOf(w.seeded.tenantId), await token({ preferred_username: 'renamed@acme.example' })))!.html).toContain('Priyanka');
+    expect((await w.pool.query("select count(*)::int n from audit_log where action = 'person.outlook_linked' and tenant_id = $1", [w.seeded.tenantId])).rows[0].n).toBe(1); await brand('PATCH', `/v1/people/${(await find('felix.brandt')).id}`, { pilot: true }); expect((await plan('pilot')).held.map((h: any) => h.reason).join()).toContain('would not load');
     await w.d.db.update(t.signatureSettings).set({ outlook: conf!.outlook, syncedAt: conf!.syncedAt });
   });
 });
 
 describe('the script Outlook runs', () => {
-  const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms)), at = { api: 'https://g.example', host: 'g.example', clientId: 'c', directoryId: 'd' };
+  const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms)), at = { address: 'https://g.example/outlook/k', host: 'g.example', clientId: 'c', directoryId: 'd' };
   interface Run { status?: number; type?: string; noToken?: boolean; offline?: boolean; hang?: boolean; library?: string; nested?: boolean; bridge?: (m: any) => any; old?: boolean }
   const run = async (o: Run = {}) => {
     const did: string[] = [], tokens: string[] = [], timers: { f: () => void; ms: number }[] = []; let completed = 0, answer: ((x: unknown) => void) | undefined, handler: any;
@@ -288,7 +296,7 @@ describe('the script Outlook runs', () => {
     runInNewContext(outlookScript(at, o.library ?? ''), env); handler({ completed: () => { completed++; } }); await settle(o.bridge ? 200 : 20);
     return { did, tokens, completed: () => completed, late: async (ms: number) => { timers.filter((x) => x.ms === ms).forEach((x) => x.f()); await settle(); }, answer: async () => { answer?.(0); await settle(); } };
   };
-  const url = 'https://g.example/outlook/signature?with=Outlook%2FPC';
+  const url = 'https://g.example/outlook/k/signature?with=Outlook%2FPC';
   it('switches Outlook’s own signature off only when Galley’s has arrived', async () => {
     const r = await run(); expect(r.did).toEqual([url, 'own signature off', 'set html <b>H</b>']); expect(r.completed()).toBe(1); expect((await run({ type: 'text' })).did.at(-1)).toBe('set text T');
     for (const o of [{ status: 204 }, { status: 500 }, { status: 401 }, { offline: true }, { noToken: true }, { old: true }] as Run[]) { const x = await run(o); expect(x.did.filter((d) => d !== url), JSON.stringify(o)).toEqual([]); expect(x.completed(), JSON.stringify(o)).toBe(1); }

@@ -17,7 +17,7 @@ const ALL_MS = 8000, NESTED_MS = 3000;
  * wrong, the person can keep writing: event.completed() is always called, once, and Outlook's own signature is switched off
  * only when Galley's has arrived.
  */
-export const outlookScript = (c: { api: string; clientId: string; directoryId: string; host: string }, library: string): string => `/* Galley: adds the approved signature to a message. */
+export const outlookScript = (c: { /** This company's own address, so its people can only ever be answered from its own records. */ address: string; clientId: string; directoryId: string; host: string }, library: string): string => `/* Galley: adds the approved signature to a message. */
 var galleyApp;
 function galleyNested() {
   return new Promise(function (ok, no) {
@@ -42,7 +42,7 @@ function onNewMessage(event) {
     if (!item.body.setSignatureAsync) { done(); return; }
     galleyToken().then(function (token) {
       if (over) return null;
-      return fetch(${JSON.stringify(`${c.api}/outlook/signature?with=`)} + galleyClient(), { headers: { Authorization: 'Bearer ' + token } });
+      return fetch(${JSON.stringify(`${c.address}/signature?with=`)} + galleyClient(), { headers: { Authorization: 'Bearer ' + token } });
     }).then(function (answer) { return answer && answer.status === 200 ? answer.json() : null; }).then(function (signature) {
       if (over || !signature) { done(); return; }
       item.body.getTypeAsync(function (type) {
