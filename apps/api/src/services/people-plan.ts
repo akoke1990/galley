@@ -1,9 +1,9 @@
 import { PERSON_FIELDS, canonicalJson, sha256, type PersonField } from '@galley/ast';
 import { tidy } from '@galley/compiler';
-import { SOURCES, type Correction, type Office, type Source, type SourceFacts, type SourceRecord } from '../db/signatures.js';
+import { SOURCES, type Correction, type MailRule, type MailSystem, type Office, type RuleMatch, type Source, type SourceFacts, type SourceRecord } from '../db/signatures.js';
 
 /** How facts from HR, a directory and files become one person. Pure, so a preview and the change it previews cannot disagree. */
-export interface PersonRow { id: string; email: string; sources: Partial<Record<Source, SourceRecord>>; edits: Partial<Record<PersonField, Correction>>; photoId: string | null; leftAt: Date | null }
+export interface PersonRow { id: string; email: string; sources: Partial<Record<Source, SourceRecord>>; edits: Partial<Record<PersonField, Correction>>; photoId: string | null; mailSystem?: MailSystem | null; leftAt: Date | null }
 /** One person as a source describes them. A fact left out is unknown and changes nothing; an empty one clears it. */
 export interface Incoming { key: string | null; email: string; /** null when the source did not say. */ active: boolean | null; facts: SourceFacts }
 export type ChangeKind = 'new' | 'update' | 'left' | 'back' | 'missing' | 'same' | 'problem';
@@ -20,26 +20,52 @@ for (const [n, c] of [['usa', 'US'], ['united states of america', 'US'], ['uk', 
 export function countryCode(v: string): string { const s = v.trim(); return CODES.get(s.toLowerCase()) ?? (/^[a-z]{2}$/i.test(s) && [...CODES.values()].includes(s.toUpperCase()) ? s.toUpperCase() : ''); }
 export const countryName = (c: string) => { try { return REGION.of(c) ?? c; } catch { return c; } };
 
-export interface Person { id: string; email: string; facts: Partial<Record<PersonField, string>>; country: string; groups: string[]; /** Which source each detail came from, for the screen. */ from: Partial<Record<PersonField | 'country', Source | 'person' | 'admin'>>; left: boolean; missing: boolean }
-/** The person as a signature shows them: corrections first, then HR, directory, file and hand, in that order. */
-export function personOf(r: PersonRow, offices: Office[], scimGroups: string[] = []): Person {
+export interface Person { id: string; email: string; facts: Partial<Record<PersonField, string>>; country: string; groups: string[]; /** Which source each detail came from, for the screen. */ from: Partial<Record<PersonField | 'country', Source | 'person' | 'admin'>>; left: boolean; missing: boolean; mail: Mail }
+/** `clash` means two sources name different systems, so someone has to choose. */
+export interface Mail { system: MailSystem | null; from: 'hand' | 'rule' | Source | null; clash: boolean }
+const has = (list: string[] | undefined, v: string | undefined) => !list?.length || (!!v && list.some((x) => x.toLowerCase() === v.toLowerCase()));
+/** Every filled-in list must match; within a list, any one entry is enough. */
+export const matches = (m: RuleMatch, p: Pick<Person, 'facts' | 'country' | 'groups'>) => has(m.departments, p.facts.department) && has(m.offices, p.facts.office) && has(m.countries, p.country) && (!m.groups?.length || p.groups.some((g) => has(m.groups, g)));
+/** Chosen by hand first, then the first rule that matches, then what the sources say. An account that is switched off says nothing: it may be the one someone moved away from. */
+export function mailOf(r: Pick<PersonRow, 'email' | 'sources' | 'mailSystem'>, p: Pick<Person, 'facts' | 'country' | 'groups'>, rules: MailRule[]): Mail {
+  if (r.mailSystem) return { system: r.mailSystem, from: 'hand', clash: false };
+  const rule = rules.find((x) => matches(x.match, p) && has(x.match.domains, r.email.split('@')[1])); if (rule) return { system: rule.system, from: 'rule', clash: false };
+  const said = SOURCES.flatMap((s) => { const x = r.sources[s], m = x?.active && !x.missing ? x.facts.mail : undefined; return m === 'google' || m === 'microsoft' ? [[s, m] as const] : []; }), first = said[0];
+  if (!first) return { system: null, from: null, clash: false };
+  return said.some(([, m]) => m !== first[1]) ? { system: null, from: null, clash: true } : { system: first[1], from: first[0], clash: false };
+}
+/** The person as a signature shows them: corrections first, then each source in the order of SOURCES. */
+export function personOf(r: PersonRow, offices: Office[], scimGroups: string[] = [], mailRules: MailRule[] = []): Person {
   const facts: Person['facts'] = {}, from: Person['from'] = {}; let country = '';
   const list = SOURCES.flatMap((s) => (r.sources[s] ? [[s, r.sources[s]] as const] : []));
-  for (const [s, rec] of list) for (const [k, v] of Object.entries(rec.facts)) { if (k === 'groups' || !v) continue; if (k === 'country') { if (!country) { country = v as string; from.country = s; } } else if (!facts[k as PersonField]) { facts[k as PersonField] = v as string; from[k as PersonField] = s; } }
+  for (const [s, rec] of list) for (const [k, v] of Object.entries(rec.facts)) { if (k === 'groups' || k === 'mail' || !v) continue; if (k === 'country') { if (!country) { country = v as string; from.country = s; } } else if (!facts[k as PersonField]) { facts[k as PersonField] = v as string; from[k as PersonField] = s; } }
   for (const [k, e] of Object.entries(r.edits)) if (e) { if (e.value) facts[k as PersonField] = e.value; else delete facts[k as PersonField]; from[k as PersonField] = e.by; }
   // The office list is kept by an admin, so it decides the address and country for everyone in that office.
   const office = facts.office ? offices.find((o) => o.name.toLowerCase() === facts.office!.toLowerCase()) : undefined;
   if (office) { if (office.address && !r.edits.address) facts.address = office.address; if (office.country) country = office.country; }
   facts.email = r.email; if (r.photoId) facts.photo = `asset:${r.photoId}`;
   if (!facts.name) facts.name = '';
-  return { id: r.id, email: r.email, facts, country, groups: [...new Set([...scimGroups, ...list.flatMap(([, x]) => x.facts.groups ?? [])])].sort((a, b) => a.localeCompare(b)), from, left: !!r.leftAt, missing: !r.leftAt && list.some(([, x]) => x.missing) };
+  const groups = [...new Set([...scimGroups, ...list.flatMap(([, x]) => x.facts.groups ?? [])])].sort((a, b) => a.localeCompare(b));
+  return { id: r.id, email: r.email, facts, country, groups, from, left: !!r.leftAt, missing: !r.leftAt && isMissing(r.sources), mail: mailOf(r, { facts, country, groups }, mailRules) };
 }
 
 /** The database keeps facts in an order of its own, so changes are always listed in this one. */
-const ORDER = [...Object.keys(PERSON_FIELDS), 'country', 'groups'];
+const ORDER = [...Object.keys(PERSON_FIELDS), 'country', 'groups', 'mail'];
 const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '');
-/** Someone has left once any source says so. A mistake in the other direction would keep a signature going for a person who is gone. */
-export const hasLeft = (s: PersonRow['sources']) => Object.values(s).some((x) => x && !x.active);
+const ACCOUNTS: Source[] = ['entra', 'google', 'scim'];
+/**
+ * Someone has left once HR, a file or an admin says so. An account that was switched off is weaker proof: a person who moved
+ * from Google to Microsoft has one of each. So accounts count only when HR does not say the person still works here, and
+ * every directory that knows them agrees.
+ */
+export function hasLeft(s: PersonRow['sources']): boolean {
+  const accounts = ACCOUNTS.flatMap((k) => (s[k] ? [s[k]] : []));
+  return [s.hr, s.csv, s.hand].some((x) => x && !x.active) || (!(s.hr && !s.hr.missing) && accounts.length > 0 && accounts.every((x) => !x.active));
+}
+/** Absent from HR is always worth a look. Absent from one directory is not, while another still lists the person. */
+function isMissing(s: PersonRow['sources']): boolean {
+  return Object.entries(s).some(([k, x]) => x?.missing && !(ACCOUNTS.includes(k as Source) && ACCOUNTS.some((o) => s[o]?.active && !s[o].missing)));
+}
 
 /**
  * Compares one source with what Galley has. People are matched by the source's own ID first and by address second, so a new
@@ -79,9 +105,11 @@ export const planDigest = (c: Change[]) => sha256(c.map(({ next, ...x }) => cano
 const COLUMNS: Record<string, string[]> = {
   key: ['employee id', 'employee number', 'id'], email: ['email', 'work email', 'email address', 'work email address', 'e-mail'], name: ['name', 'full name', 'display name'], first: ['first name', 'given name'], last: ['last name', 'surname', 'family name'],
   title: ['title', 'job title', 'position', 'role'], department: ['department', 'team'], phone: ['phone', 'work phone', 'telephone', 'office phone', 'business phone'], mobile: ['mobile', 'mobile phone', 'cell', 'cell phone', 'work mobile'],
-  office: ['office', 'location', 'office location', 'work location'], address: ['office address', 'work address'], country: ['office country', 'country', 'work country'], booking: ['booking link', 'calendar link'], linkedin: ['linkedin', 'linkedin page', 'linkedin url'], groups: ['groups', 'group'], status: ['status', 'employment status'],
+  office: ['office', 'location', 'office location', 'work location'], address: ['office address', 'work address'], country: ['office country', 'country', 'work country'], booking: ['booking link', 'calendar link'], linkedin: ['linkedin', 'linkedin page', 'linkedin url'], groups: ['groups', 'group'], mail: ['mail system', 'email system', 'mailbox'], status: ['status', 'employment status'],
 };
-export const CSV_COLUMNS = ['Employee ID', 'Email', 'Name', 'Job title', 'Department', 'Phone', 'Mobile', 'Office', 'Office address', 'Office country', 'Booking link', 'LinkedIn', 'Groups', 'Status'];
+export const CSV_COLUMNS = ['Employee ID', 'Email', 'Name', 'Job title', 'Department', 'Phone', 'Mobile', 'Office', 'Office address', 'Office country', 'Booking link', 'LinkedIn', 'Groups', 'Mail system', 'Status'];
+/** What people write for the two systems, in a file. */
+export const mailSystem = (v: string): MailSystem | '' => (/^(google|gmail|google workspace|g suite)$/i.test(v.trim()) ? 'google' : /^(microsoft|outlook|microsoft 365|office 365|m365|o365|exchange|exchange online)$/i.test(v.trim()) ? 'microsoft' : '');
 export const MAX_CSV_ROWS = 20_000;
 /** RFC 4180, plus the semicolons that spreadsheets write in much of Europe. */
 export function parseCsv(input: string): string[][] {
@@ -113,6 +141,7 @@ export function peopleFromCsv(input: string): CsvPeople {
     const name = get('name') || [get('first'), get('last')].filter(Boolean).join(' '), country = get('country'), groups = get('groups'), status = get('status')?.toLowerCase();
     if (at.name !== undefined || at.first !== undefined || at.last !== undefined) facts.name = cleanFact('name', name);
     if (country !== undefined) facts.country = countryCode(country);
+    const mail = get('mail'); if (mail !== undefined) facts.mail = mailSystem(mail);
     if (groups !== undefined) facts.groups = groups.split(/[;|]/).map((g) => tidy(g, 100)).filter(Boolean).slice(0, 50);
     return { key: get('key') || null, email: get('email')!, active: status === undefined || status === '' ? null : !/^(inactive|left|leaver|terminated|former|false|no|0)$/.test(status), facts };
   });

@@ -1,6 +1,7 @@
 import { aem } from './assets.js';
 import { ajo, braze, eloqua, marketo, sfmc } from './email.js';
 import { ConnectorError } from './http.js';
+import { entra, googledirectory } from './directories.js';
 import { gmail } from './gmail.js';
 import { bamboohr } from './people.js';
 import type { AssetConnector, ConnectionConfig, EmailConnector, HrConnector, MailboxConnector, ProviderId, ReviewConnector, WorkConnector } from './types.js';
@@ -12,13 +13,16 @@ export { startSandbox, sandboxConfig } from './sandbox/server.js';
 export { SANDBOX_PEOPLE, SANDBOX_SSO } from './sandbox/idp.js';
 
 export { BAMBOO_FIELDS } from './people.js';
+export { ENTRA_FIELDS, GOOGLE_DIRECTORY_SCOPE, GOOGLE_FIELDS } from './directories.js';
 export { GMAIL_SCOPE } from './gmail.js';
+export { SANDBOX_ENTRA } from './sandbox/directories.js';
 export { SANDBOX_STAFF } from './sandbox/signatures.js';
 
 export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean; /** Several lines, such as a key file. */ long?: boolean; /** On or off. */ toggle?: boolean; hint?: string }
 export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets' | 'people' | 'mailbox'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }
 const f = (name: string, label: string, o: Omit<FieldMeta, 'name' | 'label'> = {}): FieldMeta => ({ name, label, ...o });
 const client = [f('clientId', 'Client ID', { required: true }), f('clientSecret', 'Client secret', { required: true, secret: true })];
+const mobile = f('mobile', 'Also read mobile numbers', { toggle: true, hint: 'These are often private. Leave this off unless people expect them in a signature.' });
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   sfmc: { id: 'sfmc', label: 'Salesforce Marketing Cloud', kind: 'email', needsAuthUrl: true, credentials: client, settings: [f('accountId', 'Business unit ID'), f('categoryId', 'Content Builder folder ID')] },
   marketo: { id: 'marketo', label: 'Adobe Marketo Engage', kind: 'email', needsAuthUrl: true, credentials: client, settings: [f('folderId', 'Program or folder ID', { required: true }), f('folderType', 'Program or Folder'), f('templateFolderId', 'Template folder ID', { required: true }), f('fromName', 'From name', { required: true }), f('fromEmail', 'From address', { required: true }), f('replyEmail', 'Reply address')] },
@@ -29,7 +33,9 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   workfront: { id: 'workfront', label: 'Adobe Workfront', kind: 'work', needsAuthUrl: true, credentials: client, settings: [f('apiVersion', 'API version'), f('scope', 'OAuth scopes')] },
   asana: { id: 'asana', label: 'Asana', kind: 'work', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [] },
   aem: { id: 'aem', label: 'Adobe Experience Manager Assets', kind: 'assets', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [f('rootFolder', 'Only show this folder')] },
-  bamboohr: { id: 'bamboohr', label: 'BambooHR', kind: 'people', needsAuthUrl: false, credentials: [f('apiKey', 'API key', { required: true, secret: true })], settings: [f('mobile', 'Also read mobile numbers', { toggle: true, hint: 'These are often private. Leave this off unless people expect them in a signature.' })] },
+  bamboohr: { id: 'bamboohr', label: 'BambooHR', kind: 'people', needsAuthUrl: false, credentials: [f('apiKey', 'API key', { required: true, secret: true })], settings: [mobile] },
+  googledirectory: { id: 'googledirectory', label: 'Google Workspace directory', kind: 'people', needsAuthUrl: true, credentials: [f('serviceAccountKey', 'Service account key file (JSON)', { required: true, secret: true, long: true })], settings: [f('adminEmail', 'Administrator to act as', { required: true, hint: 'The address of someone in your Google Workspace who may read users.' }), mobile] },
+  entra: { id: 'entra', label: 'Microsoft Entra ID', kind: 'people', needsAuthUrl: true, credentials: client, settings: [f('directoryId', 'Directory (tenant) ID', { required: true }), mobile] },
   gmail: { id: 'gmail', label: 'Gmail signatures', kind: 'mailbox', needsAuthUrl: true, credentials: [f('serviceAccountKey', 'Service account key file (JSON)', { required: true, secret: true, long: true })], settings: [] },
 };
 
@@ -45,5 +51,5 @@ export const emailConnector = (cfg: ConnectionConfig): EmailConnector => pick(cf
 export const workConnector = (cfg: ConnectionConfig): WorkConnector => pick(cfg, 'work', { workfront, asana });
 export const reviewConnector = (cfg: ConnectionConfig): ReviewConnector => pick(cfg, 'review', { veeva });
 export const assetConnector = (cfg: ConnectionConfig): AssetConnector => pick(cfg, 'assets', { aem });
-export const hrConnector = (cfg: ConnectionConfig): HrConnector => pick(cfg, 'people', { bamboohr });
+export const hrConnector = (cfg: ConnectionConfig): HrConnector => pick(cfg, 'people', { bamboohr, googledirectory, entra });
 export const mailboxConnector = (cfg: ConnectionConfig): MailboxConnector => pick(cfg, 'mailbox', { gmail });

@@ -16,6 +16,7 @@ export function bamboohr(cfg: ConnectionConfig): HrConnector {
   const mobile = cfg.settings.mobile === true || cfg.settings.mobile === 'yes', fields = [...BAMBOO_FIELDS, ...(mobile ? [BAMBOO_MOBILE] : [])];
   return {
     provider: 'bamboohr',
+    source: 'hr',
     fields,
     async people() {
       const c = new Client(cfg), out: HrPerson[] = [], seen = new Set<string>(), headers = { Authorization: `Basic ${Buffer.from(`${cfg.credentials.apiKey}:x`).toString('base64')}`, Accept: 'application/json' };

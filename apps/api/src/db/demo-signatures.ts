@@ -3,12 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { ModuleDef, instantiate, p, type Doc, type RichBlock, type Run } from '@galley/ast';
 import type { Actor } from '@galley/governance';
-import { PROVIDERS, sandboxConfig } from '@galley/connectors';
+import { PROVIDERS, SANDBOX_ENTRA, sandboxConfig } from '@galley/connectors';
 import type { z } from 'zod';
 import { encrypt } from '../crypto.js';
 import type { Deps } from '../deps.js';
 import { services } from '../server.js';
 import { audit } from '../services/audit.js';
+import { sandboxAllowed } from '../services/sso.js';
 import { COBALT, INK, SKY, SLATE, USERS, WHITE } from './demo.js';
 import { t, type Db } from './index.js';
 
@@ -36,14 +37,14 @@ export const SAMPLE_OFFICES = [
   { name: 'Munich', address: 'Beispielstrasse 12, 80331 Munich', country: 'DE' }, { name: 'Toronto', address: '55 Sample Street West, Toronto, ON M5H 2N2', country: 'CA' },
 ];
 /** Part of the sandbox HR system's list, a little out of date, so the first read from HR has something to show. */
-const PEOPLE = `Employee ID,Email,Name,Job title,Department,Phone,Mobile,Office,Booking link,LinkedIn
-101,amara.osei@acme.example,Amara Osei,Senior Wealth Advisor,Advisory,+1 617 555 0131,+1 617 555 0190,Boston,https://www.acme.example/book/amara-osei,https://www.linkedin.com/in/example-amara
-102,felix.brandt@acme.example,Felix Brandt,Relationship Manager,Advisory,+49 89 5550 112,,Munich,,
-103,priyanka.raghunathan-whitcombe@acme.example,Priyanka Raghunathan-Whitcombe,"Director, Trust and Estate Planning",Trust and Estate Services,+44 20 7946 0103,+44 7700 900103,London,https://www.acme.example/book/priyanka,
-104,leo.tan@acme.example,Leo Tan,Client Service Associate,Client Service,,,Boston,,
-105,marguerite.dubois@acme.example,Marguerite Dubois,Assistant Branch Manager,Branches,+1 416 555 0144,,Toronto,,
-107,hana.kimura@acme.example,Hana Kimura,Chief Investment Officer,Investments,+44 20 7946 0107,,London,,https://www.linkedin.com/in/example-hana
-108,gabriel.nwosu@acme.example,Gabriel Nwosu,Compliance Analyst,Legal and Compliance,+1 617 555 0118,,Boston,,`;
+const PEOPLE = `Employee ID,Email,Name,Job title,Department,Phone,Mobile,Office,Booking link,LinkedIn,Mail system
+101,amara.osei@acme.example,Amara Osei,Senior Wealth Advisor,Advisory,+1 617 555 0131,+1 617 555 0190,Boston,https://www.acme.example/book/amara-osei,https://www.linkedin.com/in/example-amara,Google
+102,felix.brandt@acme.example,Felix Brandt,Relationship Manager,Advisory,+49 89 5550 112,,Munich,,,Microsoft
+103,priyanka.raghunathan-whitcombe@acme.example,Priyanka Raghunathan-Whitcombe,"Director, Trust and Estate Planning",Trust and Estate Services,+44 20 7946 0103,+44 7700 900103,London,https://www.acme.example/book/priyanka,,Microsoft
+104,leo.tan@acme.example,Leo Tan,Client Service Associate,Client Service,,,Boston,,,Google
+105,marguerite.dubois@acme.example,Marguerite Dubois,Assistant Branch Manager,Branches,+1 416 555 0144,,Toronto,,,Google
+107,hana.kimura@acme.example,Hana Kimura,Chief Investment Officer,Investments,+44 20 7946 0107,,London,,https://www.linkedin.com/in/example-hana,Microsoft
+108,gabriel.nwosu@acme.example,Gabriel Nwosu,Compliance Analyst,Legal and Compliance,+1 617 555 0118,,Boston,,,`;
 const PHOTOS: Record<string, string> = { 'amara.osei': 'person-1', 'felix.brandt': 'person-2', 'priyanka.raghunathan-whitcombe': 'person-3' };
 const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
@@ -99,18 +100,20 @@ export async function addSignatureSamples(d: Deps): Promise<{ added: boolean; si
       for (const e of await db.select().from(t.employees).where(eq(t.employees.tenantId, tenantId))) {
         const who = e.email.split('@')[0]!, art = PHOTOS[who];
         if (art) await s.employees.photo(brand, e.id, readFileSync(fileURLToPath(new URL(`../../seed/${art}.png`, import.meta.url))));
+        // One on Google and one on Microsoft 365, so the pilot group covers both.
         if (who === 'amara.osei' || who === 'felix.brandt') await s.employees.update(brand, e.id, { pilot: true });
       }
-      // Toronto is left out on purpose, so the screens have a gap to point at.
+      // Toronto has no signature and Gabriel no mail system on purpose, so the screens have gaps to point at.
       if (signatureId && !(await s.signatures.rules(db, tenantId)).length) await s.signatures.saveRules(brand, [{ emailId: signatureId, match: { offices: ['Boston', 'London', 'Munich'] } }]);
     }
 
     // ---------- Connections ----------
     const connected = new Set((await db.select({ p: t.connections.provider }).from(t.connections).where(eq(t.connections.tenantId, tenantId))).map((c) => c.p));
-    for (const provider of ['bamboohr', 'gmail'] as const) if (!connected.has(provider)) {
+    for (const provider of ['bamboohr', 'googledirectory', 'entra', 'gmail'] as const) if (!connected.has(provider)) {
       const c = sandboxConfig(provider, d.env.SANDBOX_URL);
       await db.insert(t.connections).values({ tenantId, provider, name: `${PROVIDERS[provider].label} sandbox`, baseUrl: c.baseUrl, authUrl: c.authUrl ?? null, credentials: encrypt(JSON.stringify(c.credentials), d.env.SECRET_KEY), settings: c.settings, sandbox: true });
     }
+    if (!mine.outlook && sandboxAllowed(d.env)) await db.update(t.signatureSettings).set({ outlook: { directoryId: SANDBOX_ENTRA.directoryId, clientId: SANDBOX_ENTRA.clientId } }).where(eq(t.signatureSettings.tenantId, tenantId));
     await audit(outer, { tenantId, userId: 'system', name: 'Demo setup', via: 'service', clientName: 'seed' }, 'signature_samples.added', { type: 'tenant', id: tenantId }, { modules: fresh.map((m) => m.key), approved });
     return { added: true, ...(signatureId ? { signatureId } : {}), approved };
   });

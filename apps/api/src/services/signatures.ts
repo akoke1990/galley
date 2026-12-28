@@ -9,7 +9,7 @@ import { audit } from './audit.js';
 import { loadEmail, renderOptions, type EmailRow } from './documents.js';
 import { loadPeople, type EmployeeRow } from './employees.js';
 import { loadLibrary } from './library.js';
-import type { Person } from './people-plan.js';
+import { matches, type Person } from './people-plan.js';
 import { currentReview, type ReviewService } from './reviews.js';
 
 export type Rule = typeof t.signatureRules.$inferSelect;
@@ -19,9 +19,6 @@ export const today = () => new Date().toISOString().slice(0, 10);
 const OPTIONAL = new Set<PersonField>(['pronouns', 'mobile', 'booking', 'linkedin', 'photo']);
 export const missingFor = (doc: Doc, p: Person): PersonField[] => personFieldsIn(doc).filter((f) => !OPTIONAL.has(f) && !p.facts[f]);
 export const asSigner = (p: Person): SignaturePerson => ({ ...p.facts, ...(p.country ? { country: p.country } : {}) });
-const has = (list: string[] | undefined, v: string | undefined) => !list?.length || (!!v && list.some((x) => x.toLowerCase() === v.toLowerCase()));
-/** Every filled-in list must match; within a list, any one entry is enough. */
-export const matches = (m: RuleMatch, p: Person) => has(m.departments, p.facts.department) && has(m.offices, p.facts.office) && has(m.countries, p.country) && (!m.groups?.length || p.groups.some((g) => has(m.groups, g)));
 /** Rules are read from the top and the first match wins. */
 export const ruleFor = (rules: Rule[], p: Person) => (p.left ? undefined : rules.find((r) => matches(r.match, p)));
 export const releaseOptions = (r: Release, apiUrl: string): Omit<RenderOptions, 'dialect'> => ({ brand: r.brand, library: r.library, resolveAsset: (s) => (s.startsWith('asset:') ? `${apiUrl}/a/${s.slice(6)}` : s) });
@@ -98,16 +95,7 @@ export class SignatureService {
   async blocked(actor: Actor, emailId: string): Promise<string | null> {
     return this.d.db.transaction(async (tx) => { try { await this.reviews.assertReleasable(tx, actor, await loadEmail(tx, actor, emailId)); return null; } catch (e) { if (e instanceof GalleyError && e.code === 'RELEASE_BLOCKED') return e.message; throw e; } });
   }
-  async latest(db: Db | Tx, emailId: string, outlook = false): Promise<Release | undefined> { return (await db.select().from(t.signatureReleases).where(and(eq(t.signatureReleases.emailId, emailId), ...(outlook ? [eq(t.signatureReleases.outlook, true)] : []))).orderBy(desc(t.signatureReleases.createdAt)).limit(1))[0]; }
-  /** Offers the approved version to the Outlook add-in, or takes the signature away from it. */
-  async setOutlook(actor: Actor, emailId: string, on: boolean) {
-    authorize(actor, 'signature.rollout');
-    await this.d.db.transaction(async (tx) => {
-      if (on) { const r = await this.release(tx, actor, emailId); const url = localImages(renderSignature(r.doc, {}, today(), releaseOptions(r, this.d.env.API_URL)).html, this.d.env.API_URL); if (url) throw localRefusal(); await tx.update(t.signatureReleases).set({ outlook: false }).where(eq(t.signatureReleases.emailId, emailId)); await tx.update(t.signatureReleases).set({ outlook: true }).where(eq(t.signatureReleases.id, r.id)); }
-      else { await loadEmail(tx, actor, emailId, true); await tx.update(t.signatureReleases).set({ outlook: false }).where(eq(t.signatureReleases.emailId, emailId)); }
-      await audit(tx, actor, on ? 'signature.outlook_on' : 'signature.outlook_off', { type: 'email', id: emailId });
-    });
-  }
+  async latest(db: Db | Tx, emailId: string): Promise<Release | undefined> { return (await db.select().from(t.signatureReleases).where(eq(t.signatureReleases.emailId, emailId)).orderBy(desc(t.signatureReleases.createdAt)).limit(1))[0]; }
 }
 
 /** True when a picture, or the address new pictures would get, can only be opened on this computer or network. */

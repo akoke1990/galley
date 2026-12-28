@@ -19,6 +19,7 @@ import { outlookRoutes } from './routes/outlook.js';
 import { scimRoutes } from './routes/scim.js';
 import { signatureRoutes } from './routes/signatures.js';
 import { ssoRoutes } from './routes/sso.js';
+import { sandboxAllowed } from './services/sso.js';
 import { AssetService, MAX_IMAGE } from './services/assets.js';
 import { DocumentService } from './services/documents.js';
 import { EmployeeService } from './services/employees.js';
@@ -51,7 +52,7 @@ export async function buildServer(d: Deps): Promise<{ app: App; s: Services }> {
   await app.register(cookie); await app.register(formbody);
   await app.register(multipart, { limits: { fileSize: Math.max(MAX_IMAGE, 10 * 1024 * 1024), files: 5 } });
   // Cookies are never accepted cross-origin. Figma plugins send origin "null" and use bearer tokens.
-  await app.register(cors, { origin: [new URL(d.env.WEB_URL).origin, 'null'], credentials: false, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
+  await app.register(cors, { origin: [new URL(d.env.WEB_URL).origin, 'null', ...(sandboxAllowed(d.env) ? [new URL(d.env.SANDBOX_URL).origin] : [])], credentials: false, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
   // The web app and the MCP server call from one address each, so signed-in traffic is counted per person or token instead.
   await app.register(rateLimit, { global: true, max: (_r, key) => (key.startsWith('who:') ? 1200 : key.startsWith('scim:') ? 1800 : 3000), timeWindow: '1 minute', enableDraftSpec: true, keyGenerator: (r) => rateKey(d, r) });
   await app.register(swagger, { openapi: { openapi: '3.1.0', info: { title: 'Galley API', version: '1.0.0', description: 'Governed creation for email and landing pages. Connections create drafts only: review, approval and deployment need a signed-in person.' }, servers: [{ url: d.env.API_URL }], components: { securitySchemes: { oauth: { type: 'http', scheme: 'bearer' } } }, security: [{ oauth: [] }] }, transform: jsonSchemaTransform });

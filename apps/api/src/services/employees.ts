@@ -2,10 +2,10 @@ import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { PERSON_FIELDS, isPersonField, type PersonField } from '@galley/ast';
 import { GalleyError, authorize, type Actor } from '@galley/governance';
 import { safeLink } from '@galley/compiler';
-import { hrConnector } from '@galley/connectors';
+import { SANDBOX_ENTRA, hrConnector } from '@galley/connectors';
 import type { Deps } from '../deps.js';
 import { t, type Db, type Tx } from '../db/index.js';
-import type { Correction, Office, OutlookSettings, Source } from '../db/signatures.js';
+import type { Correction, MailRule, MailSystem, Office, OutlookSettings, Source } from '../db/signatures.js';
 import { hashToken, newToken } from '../crypto.js';
 import type { AssetService } from './assets.js';
 import { audit } from './audit.js';
@@ -13,24 +13,25 @@ import type { DirectoryActor } from './directory.js';
 import { cleanFact, countryCode, hasLeft, isEmail, peopleFromCsv, personOf, planDigest, planPeople, type Change, type Incoming, type Person } from './people-plan.js';
 import { loadConnection, toConfig, upstream } from './release.js';
 import { workFacts } from './scim.js';
+import { sandboxAllowed } from './sso.js';
 
 export type EmployeeRow = typeof t.employees.$inferSelect;
-export interface Settings { offices: Office[]; selfFields: PersonField[]; outlook: OutlookSettings | null; hrSyncedAt: Date | null }
+export interface Settings { offices: Office[]; selfFields: PersonField[]; outlook: OutlookSettings | null; mailRules: MailRule[]; syncedAt: Partial<Record<Source, string>> }
 /** What people may be allowed to correct themselves. The address they send from and their office belong to the company. */
 export const SELF_FIELDS: readonly PersonField[] = ['name', 'pronouns', 'title', 'phone', 'mobile', 'booking', 'linkedin', 'photo'];
 /** Changes to people wait for each other, so two syncs cannot create the same person twice. */
 export const lockEmployees = (tx: Tx, tenantId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`employees:${tenantId}`}, 0))`);
 export async function settingsOf(db: Db | Tx, tenantId: string): Promise<Settings> {
   const [s] = await db.select().from(t.signatureSettings).where(eq(t.signatureSettings.tenantId, tenantId));
-  return { offices: s?.offices ?? [], selfFields: s?.selfFields ?? [], outlook: s?.outlook ?? null, hrSyncedAt: s?.hrSyncedAt ?? null };
+  return { offices: s?.offices ?? [], selfFields: s?.selfFields ?? [], outlook: s?.outlook ?? null, mailRules: s?.mailRules ?? [], syncedAt: s?.syncedAt ?? {} };
 }
 /** Everyone, as signatures show them. Directory groups are read live, so a change there needs no sync here. */
 export async function loadPeople(db: Db | Tx, tenantId: string, ids?: string[]): Promise<{ row: EmployeeRow; person: Person }[]> {
   if (ids && !ids.length) return [];
-  const { offices } = await settingsOf(db, tenantId), rows = await db.select().from(t.employees).where(and(eq(t.employees.tenantId, tenantId), ...(ids ? [inArray(t.employees.id, ids)] : [])));
+  const { offices, mailRules } = await settingsOf(db, tenantId), rows = await db.select().from(t.employees).where(and(eq(t.employees.tenantId, tenantId), ...(ids ? [inArray(t.employees.id, ids)] : [])));
   const groups = new Map<string, string[]>();
   for (const g of await db.select({ email: t.users.email, name: t.scimGroups.displayName }).from(t.scimMembers).innerJoin(t.scimGroups, eq(t.scimGroups.id, t.scimMembers.groupId)).innerJoin(t.users, eq(t.users.id, t.scimMembers.userId)).where(eq(t.scimGroups.tenantId, tenantId))) groups.set(g.email, [...(groups.get(g.email) ?? []), g.name]);
-  return rows.map((row) => ({ row, person: personOf(row, offices, groups.get(row.email)) })).sort((a, b) => (a.person.facts.name || a.row.email).localeCompare(b.person.facts.name || b.row.email));
+  return rows.map((row) => ({ row, person: personOf(row, offices, groups.get(row.email), mailRules) })).sort((a, b) => (a.person.facts.name || a.row.email).localeCompare(b.person.facts.name || b.row.email));
 }
 const SCOPE = (actor: Pick<Actor, 'tenantId'>, id: string) => and(eq(t.employees.id, id), eq(t.employees.tenantId, actor.tenantId));
 export const LINK_DAYS = 30;
@@ -71,12 +72,13 @@ export class EmployeeService {
     let file: ReturnType<typeof peopleFromCsv>; try { file = peopleFromCsv(csv); } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
     return { ...(await this.stage(actor, 'csv', file.people, { complete: missingLeft, missingLeft })), used: file.used, ignored: file.ignored };
   }
-  async previewHr(actor: Actor, connectionId: string) {
+  /** Reads everyone from HR, Google Workspace or Microsoft Entra ID. The connector says which of them it is. */
+  async previewSystem(actor: Actor, connectionId: string) {
     authorize(actor, 'signature.people');
     const conn = await loadConnection(this.d.db, actor.tenantId, connectionId);
     try {
-      const hr = hrConnector(toConfig(conn, this.d.env.SECRET_KEY)), people = (await hr.people()).map((p): Incoming => ({ key: p.key, email: p.email, active: p.active, facts: { ...Object.fromEntries(Object.entries(p.facts).map(([k, v]) => [k, cleanFact(k, v)])), ...(p.groups ? { groups: p.groups } : {}) } }));
-      return { ...(await this.stage(actor, 'hr', people, { complete: true, missingLeft: false })), used: [...hr.fields], ignored: [] };
+      const hr = hrConnector(toConfig(conn, this.d.env.SECRET_KEY)), people = (await hr.people()).map((p): Incoming => ({ key: p.key, email: p.email, active: p.active, facts: { ...Object.fromEntries(Object.entries(p.facts).map(([k, v]) => [k, cleanFact(k, v)])), ...(p.groups ? { groups: p.groups } : {}), ...(p.mail !== undefined ? { mail: p.mail } : {}) } }));
+      return { ...(await this.stage(actor, hr.source, people, { complete: true, missingLeft: false })), used: [...hr.fields], ignored: [] };
     } catch (e) { throw upstream(e); }
   }
   /** Applies exactly what was previewed. If people changed in between, the preview no longer holds and is refused. */
@@ -90,7 +92,7 @@ export class EmployeeService {
       if (planDigest(plan) !== x.digest) throw new GalleyError('VERSION_CONFLICT', 'People changed after this preview was made. Look at a new preview first.');
       const count = await this.apply(tx, actor, x.source, plan);
       await tx.delete(t.peopleImports).where(eq(t.peopleImports.id, id));
-      if (x.source === 'hr') await tx.insert(t.signatureSettings).values({ tenantId: actor.tenantId, hrSyncedAt: new Date() }).onConflictDoUpdate({ target: t.signatureSettings.tenantId, set: { hrSyncedAt: new Date() } });
+      if (x.options.complete) { const { syncedAt: old } = await settingsOf(tx, actor.tenantId), syncedAt = { ...old, [x.source]: new Date().toISOString() }; await tx.insert(t.signatureSettings).values({ tenantId: actor.tenantId, syncedAt }).onConflictDoUpdate({ target: t.signatureSettings.tenantId, set: { syncedAt } }); }
       return count;
     });
   }
@@ -132,7 +134,7 @@ export class EmployeeService {
     await tx.update(t.employees).set({ edits: next, updatedAt: new Date() }).where(eq(t.employees.id, row.id));
     await audit(tx, who, by === 'person' ? 'person.corrected_own_details' : 'person.corrected', { type: 'person', id: row.id }, { fields });
   }
-  async update(actor: Actor, id: string, input: { edits?: Partial<Record<PersonField, string | null>>; pilot?: boolean; left?: boolean }) {
+  async update(actor: Actor, id: string, input: { edits?: Partial<Record<PersonField, string | null>>; pilot?: boolean; left?: boolean; mail?: MailSystem | null }) {
     authorize(actor, 'signature.people');
     return this.d.db.transaction(async (tx) => {
       await lockEmployees(tx, actor.tenantId);
@@ -144,8 +146,17 @@ export class EmployeeService {
         await tx.update(t.employees).set({ sources, leftAt: input.left ? row.leftAt ?? now : null, ...(input.left ? { pilot: false, linkHash: null, linkExpiresAt: null } : {}), updatedAt: now }).where(eq(t.employees.id, id));
         await audit(tx, actor, input.left ? 'person.left' : 'person.returned', { type: 'person', id });
       }
+      if (input.mail !== undefined) { await tx.update(t.employees).set({ mailSystem: input.mail, updatedAt: new Date() }).where(eq(t.employees.id, id)); await audit(tx, actor, 'person.mail_system', { type: 'person', id }, { mail: input.mail }); }
       if (input.pilot !== undefined) { if (input.pilot && (row.leftAt || input.left)) throw new GalleyError('INVALID_STATE', 'Someone who has left cannot be in the pilot group.'); await tx.update(t.employees).set({ pilot: input.pilot }).where(eq(t.employees.id, id)); await audit(tx, actor, 'person.pilot', { type: 'person', id }, { pilot: input.pilot }); }
       return this.one(tx, actor.tenantId, id);
+    });
+  }
+  /** For everyone a source says nothing about, or two sources disagree about. */
+  async setMail(actor: Actor, ids: string[], mail: MailSystem | null) {
+    authorize(actor, 'signature.people');
+    return this.d.db.transaction(async (tx) => {
+      const done = await tx.update(t.employees).set({ mailSystem: mail, updatedAt: new Date() }).where(and(eq(t.employees.tenantId, actor.tenantId), inArray(t.employees.id, ids))).returning({ id: t.employees.id }); if (!done.length) throw new GalleyError('NOT_FOUND', 'Nobody to change.');
+      await audit(tx, actor, 'person.mail_system', { type: 'people', id: done.length === 1 ? done[0]!.id : 'several' }, { mail, people: done.length }); return done.length;
     });
   }
   /** Removes everything Galley holds about someone, including the copy of their old signature. A later sync can bring them back. */
@@ -205,7 +216,7 @@ export class EmployeeService {
     });
   }
 
-  async saveSettings(actor: Actor, input: { offices?: Office[]; selfFields?: PersonField[]; outlook?: OutlookSettings | null }): Promise<Settings> {
+  async saveSettings(actor: Actor, input: { offices?: Office[]; selfFields?: PersonField[]; outlook?: OutlookSettings | null; mailRules?: MailRule[] }): Promise<Settings> {
     authorize(actor, 'signature.people');
     const offices = input.offices?.map((o) => ({ name: cleanFact('office', o.name), address: cleanFact('address', o.address), country: countryCode(o.country) }));
     if (offices?.some((o) => !o.name)) throw new GalleyError('VALIDATION', 'Every office needs a name.');
@@ -213,9 +224,10 @@ export class EmployeeService {
     if (input.offices?.some((o, i) => o.country && !offices![i]!.country)) throw new GalleyError('VALIDATION', 'Use a country name in English or its two-letter code.');
     if (input.selfFields?.some((f) => !SELF_FIELDS.includes(f))) throw new GalleyError('VALIDATION', 'People cannot be allowed to change that detail.');
     if (input.outlook !== undefined) authorize(actor, 'settings.manage');
+    if (input.outlook?.directoryId === SANDBOX_ENTRA.directoryId && !sandboxAllowed(this.d.env)) throw new GalleyError('VALIDATION', 'That is the sandbox’s directory. Use the directory ID of your own Microsoft 365.');
     return this.d.db.transaction(async (tx) => {
       if (input.outlook && (await tx.select({ id: t.signatureSettings.tenantId }).from(t.signatureSettings).where(and(ne(t.signatureSettings.tenantId, actor.tenantId), sql`${t.signatureSettings.outlook}->>'clientId' = ${input.outlook.clientId}`))).length) throw new GalleyError('VALIDATION', 'Another company here already uses that application ID.');
-      const set = { ...(offices ? { offices } : {}), ...(input.selfFields ? { selfFields: input.selfFields } : {}), ...(input.outlook !== undefined ? { outlook: input.outlook } : {}), updatedAt: new Date() };
+      const set = { ...(offices ? { offices } : {}), ...(input.selfFields ? { selfFields: input.selfFields } : {}), ...(input.outlook !== undefined ? { outlook: input.outlook } : {}), ...(input.mailRules ? { mailRules: input.mailRules } : {}), updatedAt: new Date() };
       await tx.insert(t.signatureSettings).values({ tenantId: actor.tenantId, ...set }).onConflictDoUpdate({ target: t.signatureSettings.tenantId, set });
       await audit(tx, actor, 'signature_settings.updated', { type: 'signature_settings', id: actor.tenantId }, { changed: Object.keys(input), ...(input.selfFields ? { selfFields: input.selfFields } : {}) });
       return settingsOf(tx, actor.tenantId);

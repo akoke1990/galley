@@ -6,6 +6,7 @@ CREATE TABLE "employees" (
 	"edits" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"photo_id" text,
 	"outlook_id" text,
+	"mail_system" text,
 	"pilot" boolean DEFAULT false NOT NULL,
 	"left_at" timestamp with time zone,
 	"link_hash" text,
@@ -40,7 +41,10 @@ CREATE TABLE "signature_mailboxes" (
 	"applied_at" timestamp with time zone,
 	"restored_at" timestamp with time zone,
 	"checked_at" timestamp with time zone,
-	"drifted" boolean DEFAULT false NOT NULL
+	"drifted" boolean DEFAULT false NOT NULL,
+	"fetched_at" timestamp with time zone,
+	"fetched_release_id" text,
+	"fetched_with" text
 );
 --> statement-breakpoint
 CREATE TABLE "signature_releases" (
@@ -53,7 +57,6 @@ CREATE TABLE "signature_releases" (
 	"doc" jsonb NOT NULL,
 	"brand" jsonb NOT NULL,
 	"library" jsonb NOT NULL,
-	"outlook" boolean DEFAULT false NOT NULL,
 	"created_by" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -62,6 +65,7 @@ CREATE TABLE "signature_results" (
 	"id" text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', '') NOT NULL,
 	"rollout_id" text NOT NULL,
 	"employee_id" text NOT NULL,
+	"system" text NOT NULL,
 	"release_id" text,
 	"status" text DEFAULT 'waiting' NOT NULL,
 	"message" text,
@@ -72,7 +76,7 @@ CREATE TABLE "signature_results" (
 CREATE TABLE "signature_rollouts" (
 	"id" text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', '') NOT NULL,
 	"tenant_id" text NOT NULL,
-	"connection_id" text NOT NULL,
+	"connection_id" text,
 	"audience" text NOT NULL,
 	"status" text DEFAULT 'running' NOT NULL,
 	"created_by" text NOT NULL,
@@ -94,7 +98,8 @@ CREATE TABLE "signature_settings" (
 	"offices" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"self_fields" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"outlook" jsonb,
-	"hr_synced_at" timestamp with time zone,
+	"mail_rules" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"synced_at" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"samples_at" timestamp with time zone,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -105,6 +110,7 @@ ALTER TABLE "people_imports" ADD CONSTRAINT "people_imports_tenant_id_tenants_id
 ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_employee_id_employees_id_fk" FOREIGN KEY ("employee_id") REFERENCES "public"."employees"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_release_id_signature_releases_id_fk" FOREIGN KEY ("release_id") REFERENCES "public"."signature_releases"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_fetched_release_id_signature_releases_id_fk" FOREIGN KEY ("fetched_release_id") REFERENCES "public"."signature_releases"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_releases" ADD CONSTRAINT "signature_releases_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_releases" ADD CONSTRAINT "signature_releases_email_id_emails_id_fk" FOREIGN KEY ("email_id") REFERENCES "public"."emails"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_results" ADD CONSTRAINT "signature_results_rollout_id_signature_rollouts_id_fk" FOREIGN KEY ("rollout_id") REFERENCES "public"."signature_rollouts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -118,7 +124,7 @@ ALTER TABLE "signature_settings" ADD CONSTRAINT "signature_settings_tenant_id_te
 CREATE UNIQUE INDEX "employees_email" ON "employees" USING btree ("tenant_id","email");--> statement-breakpoint
 CREATE UNIQUE INDEX "signature_mailboxes_person" ON "signature_mailboxes" USING btree ("employee_id","service");--> statement-breakpoint
 CREATE UNIQUE INDEX "signature_releases_version" ON "signature_releases" USING btree ("email_id","content_hash","output_hash");--> statement-breakpoint
-CREATE UNIQUE INDEX "signature_results_person" ON "signature_results" USING btree ("rollout_id","employee_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "signature_results_person" ON "signature_results" USING btree ("rollout_id","employee_id","system");--> statement-breakpoint
 CREATE INDEX "signature_results_employee" ON "signature_results" USING btree ("employee_id");--> statement-breakpoint
 CREATE INDEX "signature_rollouts_tenant" ON "signature_rollouts" USING btree ("tenant_id","created_at");--> statement-breakpoint
 CREATE INDEX "signature_rules_tenant" ON "signature_rules" USING btree ("tenant_id","position");

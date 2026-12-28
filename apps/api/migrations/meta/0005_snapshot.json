@@ -1,5 +1,5 @@
 {
-  "id": "0e805b19-1dfe-49b9-9379-c480bf3bfe11",
+  "id": "9a5c38ec-35ae-492b-8684-fcd7a76e8e9a",
   "prevId": "c4b7f5b7-e057-43d5-8807-60a58b773710",
   "version": "7",
   "dialect": "postgresql",
@@ -3512,6 +3512,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "mail_system": {
+          "name": "mail_system",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "pilot": {
           "name": "pilot",
           "type": "boolean",
@@ -3770,6 +3776,24 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "fetched_at": {
+          "name": "fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fetched_release_id": {
+          "name": "fetched_release_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fetched_with": {
+          "name": "fetched_with",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3828,6 +3852,19 @@
           "tableTo": "signature_releases",
           "columnsFrom": [
             "release_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "signature_mailboxes_fetched_release_id_signature_releases_id_fk": {
+          "name": "signature_mailboxes_fetched_release_id_signature_releases_id_fk",
+          "tableFrom": "signature_mailboxes",
+          "tableTo": "signature_releases",
+          "columnsFrom": [
+            "fetched_release_id"
           ],
           "columnsTo": [
             "id"
@@ -3900,13 +3937,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "outlook": {
-          "name": "outlook",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "created_by": {
           "name": "created_by",
@@ -4008,6 +4038,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "system": {
+          "name": "system",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "release_id": {
           "name": "release_id",
           "type": "text",
@@ -4054,6 +4090,12 @@
             },
             {
               "expression": "employee_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "system",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -4148,7 +4190,7 @@
           "name": "connection_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "audience": {
           "name": "audience",
@@ -4371,11 +4413,19 @@
           "primaryKey": false,
           "notNull": false
         },
-        "hr_synced_at": {
-          "name": "hr_synced_at",
-          "type": "timestamp with time zone",
+        "mail_rules": {
+          "name": "mail_rules",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "synced_at": {
+          "name": "synced_at",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         },
         "samples_at": {
           "name": "samples_at",

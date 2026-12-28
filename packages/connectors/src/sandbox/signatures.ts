@@ -67,9 +67,9 @@ export function rewrite(html: string): string {
   return `<div dir="ltr">${clean}</div>`;
 }
 
-export function mailRoutes(a: FastifyInstance, st: State): void {
-  const tokens = new Map<string, string>(), blocked = new Set<string>();
-  const box = (email: string) => { if (!st.items.has(email)) { const name = email.split('@')[0]!.split('.').map((x) => x[0]!.toUpperCase() + x.slice(1)).join(' '); st.items.set(email, { sendAsEmail: email, displayName: name, isPrimary: true, isDefault: true, signature: `<div dir="ltr"><b>${name}</b><br>Acme</div>` }); } return st.items.get(email)!; };
+/** Google's token service for a service account with domain-wide delegation. Each stand-in allows one scope, as an admin would. */
+export function googleToken(a: FastifyInstance, scope: string): Map<string, string> {
+  const tokens = new Map<string, string>();
   a.post<{ Body: Obj }>('/token', async (r, rep) => {
     const b = r.body ?? {}, [h, p, s] = String(b.assertion ?? '').split('.'), no = (code: number, error: string) => rep.code(code).send({ error, error_description: `Sandbox: ${error}` });
     if (b.grant_type !== 'urn:ietf:params:oauth:grant-type:jwt-bearer' || !h || !p || !s) return no(400, 'invalid_request');
@@ -77,13 +77,19 @@ export function mailRoutes(a: FastifyInstance, st: State): void {
       const head = JSON.parse(Buffer.from(h, 'base64url').toString()) as Obj, claims = JSON.parse(Buffer.from(p, 'base64url').toString()) as Obj, now = Date.now() / 1000;
       if (head.alg !== 'RS256' || !createVerify('RSA-SHA256').update(`${h}.${p}`).verify(createPublicKey({ key: Buffer.from(head.kid, 'base64url'), type: 'spki', format: 'der' }), Buffer.from(s, 'base64url'))) return no(400, 'invalid_grant');
       if (claims.iss !== ACCOUNT || claims.aud !== `http://${r.headers.host}${(r.url.split('?')[0]!)}` || claims.exp - claims.iat > 3600 || claims.exp < now) return no(400, 'invalid_grant');
-      if (claims.scope !== SCOPE) return no(401, 'unauthorized_client');
+      if (claims.scope !== scope) return no(401, 'unauthorized_client');
       const email = String(claims.sub ?? '').toLowerCase();
       if (!email.endsWith(`@${MAIL}`) || email.startsWith('missing')) return no(400, 'invalid_grant');
       const token = `sbx_${randomUUID()}`; tokens.set(token, email);
-      return { access_token: token, token_type: 'Bearer', expires_in: 3599, scope: SCOPE };
+      return { access_token: token, token_type: 'Bearer', expires_in: 3599, scope };
     } catch { return no(400, 'invalid_grant'); }
   });
+  return tokens;
+}
+
+export function mailRoutes(a: FastifyInstance, st: State): void {
+  const tokens = googleToken(a, SCOPE), blocked = new Set<string>();
+  const box = (email: string) => { if (!st.items.has(email)) { const name = email.split('@')[0]!.split('.').map((x) => x[0]!.toUpperCase() + x.slice(1)).join(' '); st.items.set(email, { sendAsEmail: email, displayName: name, isPrimary: true, isDefault: true, signature: `<div dir="ltr"><b>${name}</b><br>Acme</div>` }); } return st.items.get(email)!; };
   const owner = (r: FastifyRequest, rep: FastifyReply): string | null => {
     const email = tokens.get((r.headers.authorization ?? '').replace(/^Bearer /, '')), fail = (code: number, status: string) => { void rep.code(code).send({ error: { code, message: `Sandbox: ${status}`, status, errors: [{ reason: status }] } }); return null; };
     if (!email) return fail(401, 'UNAUTHENTICATED');

@@ -1,6 +1,6 @@
 import type { Package } from '@galley/compiler';
 
-export type ProviderId = 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua' | 'veeva' | 'workfront' | 'asana' | 'aem' | 'bamboohr' | 'gmail';
+export type ProviderId = 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua' | 'veeva' | 'workfront' | 'asana' | 'aem' | 'bamboohr' | 'googledirectory' | 'entra' | 'gmail';
 export type EmailProviderId = Extract<ProviderId, 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua'>;
 export type WorkProviderId = Extract<ProviderId, 'workfront' | 'asana'>;
 export interface ConnectionConfig { provider: ProviderId; baseUrl: string; authUrl?: string; credentials: Record<string, string>; settings: Record<string, unknown> }
@@ -34,9 +34,9 @@ export interface AssetConnector {
 
 export type HrFact = 'name' | 'title' | 'department' | 'office' | 'phone' | 'mobile';
 /** A detail that is absent is unknown and changes nothing. An empty one is known to be empty. */
-export interface HrPerson { /** The HR system's own ID, which survives a new name or address. */ key: string; email: string; /** null when the system did not say. */ active: boolean | null; facts: Partial<Record<HrFact, string>>; groups?: string[] | undefined }
-/** An HR system, read only. To add another one, implement this and list it in PROVIDERS. */
-export interface HrConnector { provider: ProviderId; /** What is requested beyond name, title and status, for the audit log. */ fields: readonly string[]; /** The whole company, or an error. Never part of it. */ people(): Promise<HrPerson[]> }
+export interface HrPerson { /** The HR system's own ID, which survives a new name or address. */ key: string; email: string; /** null when the system did not say. */ active: boolean | null; facts: Partial<Record<HrFact, string>>; groups?: string[] | undefined; /** The mail system the person has a mailbox in. Empty when they have none there; left out when the system cannot know. */ mail?: 'google' | 'microsoft' | '' }
+/** Somewhere that knows a company's people: an HR system or a mail directory. Read only. To add another one, implement this and list it in PROVIDERS. */
+export interface HrConnector { provider: ProviderId; /** Whose word this counts as when sources disagree. */ source: 'hr' | 'entra' | 'google'; /** What is requested beyond name, title and status, for the audit log. */ fields: readonly string[]; /** The whole company, or an error. Never part of it. */ people(): Promise<HrPerson[]> }
 /** A mail service that keeps signatures. */
 export interface MailboxConnector {
   provider: ProviderId; maxChars: number;

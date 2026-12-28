@@ -38,6 +38,8 @@
     "cheerio": "^1.0.0",
     "ioredis": "^5.4.0",
     "@aws-sdk/client-s3": "^3.700.0",
+    "@azure/msal-browser": "^5.32.0",
+    "esbuild": "^0.28.2",
     "jose": "^6.3.1",
     "image-size": "^2.0.0",
     "openid-client": "^6.9.1",
@@ -45,6 +47,7 @@
   },
   "devDependencies": {
     "drizzle-kit": "^0.31.0",
-    "@types/pg": "^8.11.0"
+    "@types/pg": "^8.11.0",
+    "acorn": "^8.19.2"
   }
 }
