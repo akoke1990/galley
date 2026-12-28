@@ -1,4 +1,4 @@
-import { AxeBuilder } from '@axe-core/playwright'; import type { Page } from '@playwright/test'; import { WEB } from '../env.js'; import { expect, test } from './kit.js';
+import { AxeBuilder } from '@axe-core/playwright'; import type { Page } from '@playwright/test'; import { SANDBOX, WEB } from '../env.js'; import { expect, test } from './kit.js';
 const clean = async (p: Page) => { await p.waitForTimeout(500); const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze(); expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]!.target}`)).toEqual([]); expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0); };
 test.describe.configure({ mode: 'serial' });
 test('someone new signs in with a work account and gets the role of their company group', async ({ browser, as }) => {
@@ -90,4 +90,19 @@ test('a person opens their own page, corrects what is allowed and copies the res
   const got = await p.evaluate(async () => { const [x] = await navigator.clipboard.read(); return { html: await (await x!.getType('text/html')).text(), text: await (await x!.getType('text/plain')).text() }; }); expect(got.html).toContain('<table'); expect(got.html).toContain('Hana Kimura'); expect(got.text).toContain('Hana Kimura (she/her)');
   // The key is after the #, so no address the browser asks for may carry it.
   expect(sent.filter((u) => u.includes(url.split('#')[1]!))).toEqual([]); await c.close();
+});
+test('a tool server is added, limited to one tool, and gives a marketer a brief', async ({ as }) => {
+  const set = (x: object) => fetch(`${SANDBOX}/tools/_set`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(x) }); await set({ reset: true });
+  const a = await as('admin'); a.on('dialog', (d) => void d.accept()); await a.goto('/admin/settings'); await a.getByRole('button', { name: 'Add tool server' }).click();
+  await a.getByLabel('Product').selectOption('slack'); await expect(a.getByLabel('Client ID', { exact: true })).toBeVisible(); await clean(a);
+  await a.getByLabel('Product').selectOption('sandbox'); await a.getByRole('button', { name: 'Add', exact: true }).click(); await expect(a.getByText('Not signed in')).toBeVisible(); await clean(a);
+  await a.getByRole('button', { name: 'Sign in', exact: true }).click(); await a.getByRole('button', { name: 'Allow' }).click(); await expect(a.getByText('Signed in. Now choose which tools')).toBeVisible();
+  await a.getByRole('button', { name: 'List tools' }).click(); await expect(a.getByRole('button', { name: /^Allow / })).toHaveCount(5); await expect(a.getByText('Allow a tool first.')).toBeVisible(); await a.getByRole('button', { name: 'Allow get_task' }).click(); await a.getByRole('button', { name: 'Allow weekly_note' }).click();
+  await a.getByLabel('Tool', { exact: true }).selectOption('get_task'); await expect(a.getByLabel('Argument that takes the task ID')).toHaveValue('task_id'); await a.getByLabel('workspace').fill('acme'); await a.getByLabel('Try it with a task ID').fill('TASK-1'); await a.getByRole('button', { name: 'Try', exact: true }).click(); await expect(a.getByRole('region', { name: 'Brief text' })).toContainText('Rates are reviewed');
+  await a.getByLabel('Where the brief is').selectOption('["task","fields","description"]'); await a.getByLabel('Where the title is').selectOption('["task","fields","summary"]'); await a.getByRole('button', { name: 'Save', exact: true }).first().click(); await expect(a.getByText('In use')).toBeVisible();
+  const m = await as('marketer'); await m.goto('/new'); await m.getByLabel('Pull from').selectOption({ label: 'Sandbox work tool' }); await m.getByLabel('Task ID').fill('TASK-1'); await m.getByRole('button', { name: 'Get brief' }).click(); await expect(m.getByLabel('Brief', { exact: true })).toHaveValue(/Rates are reviewed every quarter/); await expect(m.getByLabel('Campaign name')).toHaveValue('Spring rate update');
+  await set({ note: 'Shares the note with everyone.' }); await a.getByRole('button', { name: 'Check for changes' }).click(); await expect(a.getByText('Changed, so off')).toBeVisible(); await expect(a.getByText('Shares the note with everyone.')).toBeVisible(); await clean(a); await a.setViewportSize({ width: 390, height: 844 }); await clean(a);
+  await a.goto('/admin/settings'); await expect(a.getByText('1 tool to review')).toBeVisible(); await clean(a); await a.setViewportSize({ width: 1440, height: 950 });
+  await a.getByRole('link', { name: /Sandbox work tool/ }).click(); await a.getByRole('button', { name: 'Disconnect' }).click(); await expect(a.getByText('No tool servers yet.')).toBeVisible();
+  await m.reload(); await expect(m.getByLabel('Task ID')).toBeVisible(); await expect(m.getByRole('option', { name: 'Sandbox work tool' })).toHaveCount(0);
 });

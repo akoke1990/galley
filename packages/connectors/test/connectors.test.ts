@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Companion, DialectId, Package } from '@galley/compiler';
-import { assetConnector, clearTokenCache, ConnectorError, emailConnector, reviewConnector, sandboxConfig, startSandbox, workConnector, type ConnectionConfig, type ProviderId } from '../src/index.js';
+import { SANDBOX_WP, assetConnector, clearTokenCache, cmsConnector, ConnectorError, emailConnector, reviewConnector, sandboxConfig, startSandbox, workConnector, type ConnectionConfig, type ProviderId } from '../src/index.js';
 
 let sb: Awaited<ReturnType<typeof startSandbox>>, seq = 0;
 beforeAll(async () => { sb = await startSandbox(); });
@@ -13,7 +13,7 @@ const state = async (p: ProviderId) => (await fetch(`${sb.url}/_state/${p}`)).js
 const cfg = (p: ProviderId, o: Partial<ConnectionConfig> = {}) => ({ ...sandboxConfig(p, sb.url), ...o });
 const pkg = (target: DialectId, copy = 'Héllo & welcome', companions: Companion[] = []): Package => ({ target, subject: `Subject ${copy}`, preheader: 'Pre', text: 'Plain', companions, html: `<!DOCTYPE html>\n<html lang="en"><head><style>p{margin:0}</style></head><body style="margin:0">\n<p>${copy}</p>\n</body></html>\n` });
 const fails = async (p: Promise<unknown>): Promise<ConnectorError> => { try { await p; } catch (e) { expect(e).toBeInstanceOf(ConnectorError); return e as ConnectorError; } throw new Error('expected a failure'); };
-const EMAIL = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua'] as const;
+const EMAIL = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'mailgun'] as const;
 
 describe.each(EMAIL)('%s', (p) => {
   it('creates, reads back, updates in place and reads back again', async () => {
@@ -21,7 +21,8 @@ describe.each(EMAIL)('%s', (p) => {
     const made = await c.deploy({ name, package: pkg(p) });
     expect(made).toMatchObject({ status: 'created', externalId: expect.any(String) });
     const got = await c.read(made.externalId);
-    expect(got).toMatchObject({ name, subject: 'Subject Héllo & welcome' });
+    // Mailgun allows only a plain, lower-case name.
+    expect(got).toMatchObject({ name: p === 'mailgun' ? made.externalId : name, subject: 'Subject Héllo & welcome' });
     expect(got.html).toContain('<p>Héllo & welcome</p>');
     expect(got.html).toContain('<style>p{margin:0}</style>');
     const upd = await c.deploy({ name, package: pkg(p, 'Second'), externalId: made.externalId });
@@ -47,6 +48,23 @@ describe.each(EMAIL)('%s', (p) => {
 });
 
 describe('vendor rules', () => {
+  it('mailgun: a new version is saved but never made live, and the same content is stored once', async () => {
+    const c = emailConnector(cfg('mailgun')), a = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun') }); expect(a).toMatchObject({ externalId: 'spring-rates-ab12cd34', status: 'created' }); expect(a.notes![0]).toMatch(/first version is active in Mailgun at once/);
+    const b = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun', 'Second'), externalId: a.externalId }); expect(b.notes![0]).toMatch(/saved but not live/); await c.deploy({ name: 'x', package: pkg('mailgun', 'Second'), externalId: a.externalId });
+    const t = (await state('mailgun')).items.find((x: any) => x.name === a.externalId); expect(t.versions.map((v: any) => v.active)).toEqual([true, false]); expect(t.versions[1].headers).toEqual({ Subject: 'Subject Second', From: 'Acme Global Financial <news@acme.example>' });
+    expect([...a.requests, ...b.requests].every((r) => r.path.includes('/templates'))).toBe(true);
+  });
+  it('mailgun: a lost answer does not leave a copy, and an edited version is not hidden', async () => {
+    const c = emailConnector(cfg('mailgun')), a = await c.deploy({ name: 'Lost', package: pkg('mailgun') }); expect(await c.deploy({ name: 'Lost', package: pkg('mailgun') })).toMatchObject({ externalId: a.externalId, status: 'updated', notes: [expect.stringMatching(/plain-text/)] });
+    expect(await fails(c.deploy({ name: 'x', package: pkg('mailgun'), externalId: 'gone' }))).toMatchObject({ status: 404 });
+  });
+  it('mailgun: stops at the version limit with a reason', async () => {
+    const c = emailConnector(cfg('mailgun')), { externalId } = await c.deploy({ name: 'Many', package: pkg('mailgun', '0') }); for (let i = 1; i < 40; i++) await c.deploy({ name: 'x', package: pkg('mailgun', String(i)), externalId });
+    expect(await fails(c.deploy({ name: 'x', package: pkg('mailgun', 'one more'), externalId }))).toMatchObject({ vendorCode: 'TOO_MANY_VERSIONS', message: expect.stringMatching(/already has 40 versions/) });
+  });
+  it('mailgun: preflight checks the key and domain and says what templates leave out', async () => {
+    expect(await emailConnector(cfg('mailgun')).preflight(pkg('mailgun'))).toMatchObject({ missing: [], notes: [expect.stringMatching(/first version.*active/), expect.stringMatching(/t:text=yes/)] }); expect(await fails(emailConnector(cfg('mailgun', { settings: { domain: 'other.example' } })).preflight(pkg('mailgun')))).toMatchObject({ status: 404 });
+  });
   it('reuses a token instead of signing in on each call', async () => {
     const c = emailConnector(cfg('sfmc')), a = await c.deploy({ name: `Cache ${++seq}`, package: pkg('sfmc') }), b = await c.deploy({ name: `Cache ${++seq}`, package: pkg('sfmc') });
     expect([a, b].map((r) => r.requests.filter((q) => q.path.endsWith('/v2/token')).length)).toEqual([1, 0]);
@@ -179,5 +197,21 @@ describe('aem', () => {
     expect((await fails(c.fetch('acme/none.png'))).status).toBe(404); expect((await fails(c.fetch('acme/branches'))).message).toMatch(/not a picture/);
     expect((await assetConnector(cfg('aem', { settings: { rootFolder: '/acme/seasons' } })).browse('/')).images.map((i) => i.title)).toEqual(['Winter hills']);
     expect((await fails(assetConnector(cfg('aem', { credentials: { accessToken: 'wrong-token-value' } })).browse('/'))).message).not.toContain('wrong-token-value');
+  });
+});
+
+describe('wordpress', () => {
+  const page = (copy = 'It\'s [new]') => ({ title: 'Page', description: '', lang: 'en', html: `<div class="galley-page"><style>.a{b:c}</style><p>${copy}</p><img src="https://img.example/a.png" alt="a"><form></form></div>` }), wp = (user = 'editor') => cmsConnector(cfg('wordpress', { credentials: { username: user, applicationPassword: SANDBOX_WP.password } })), items = async () => (await state('wordpress')).items as any[];
+  const set = (id: string, x: object) => fetch(`${sb.url}/wordpress/?rest_route=/wp/v2/pages/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Basic ${Buffer.from(`editor:${SANDBOX_WP.password}`).toString('base64')}` }, body: JSON.stringify(x) });
+  it('saves a draft, updates it in place, and never names a status on update', async () => {
+    const a = await wp().deploy({ name: 'x', page: page() }); expect(a).toMatchObject({ status: 'created', url: expect.stringMatching(/wp-admin\/post\.php\?post=\d+&action=edit$/) }); expect(a.notes!.join()).toMatch(/https:\/\/img\.example/); expect((await wp().read(a.externalId))).toMatchObject({ status: 'draft', html: expect.stringContaining('It&#39;s &#91;new&#93;') });
+    await set(a.externalId, { status: 'pending' }); expect((await wp().deploy({ name: 'x', page: page('Two'), externalId: a.externalId })).externalId).toBe(a.externalId); expect((await wp().read(a.externalId)).status).toBe('pending');
+  });
+  it('leaves a live page alone', async () => { const a = await wp().deploy({ name: 'x', page: page('One') }); await set(a.externalId, { status: 'publish' }); const b = await wp().deploy({ name: 'x', page: page('Two'), externalId: a.externalId }); expect(b.externalId).not.toBe(a.externalId); expect(b.notes![0]).toMatch(/live in WordPress/); expect((await wp().read(a.externalId)).html).toContain('One'); });
+  it('refuses a user whose pages would lose their styles, before saving', async () => { await wp().deploy({ name: 'x', page: page() }); const n = (await items()).length; for (const u of ['limited', 'locked', 'author']) { await fails(wp(u).preflight(page())); await fails(wp(u).deploy({ name: 'x', page: page() })); } expect((await items()).length).toBe(n); });
+  it('reports markup that went missing and keeps the page ID for the next try', async () => {
+    // Stands in for a security plugin that edits what is saved.
+    const real = http.createServer(async (q, r) => { const chunks: Buffer[] = []; for await (const c of q) chunks.push(c as Buffer); const body = Buffer.concat(chunks).toString().replace(/<form><\/form>/, ''); const x = await fetch(sb.url + q.url, { method: q.method!, headers: { authorization: q.headers.authorization!, 'content-type': 'application/json' }, ...(body ? { body } : {}) }); r.writeHead(x.status, { 'content-type': 'application/json' }); r.end(await x.text()); });
+    await new Promise<void>((ok) => real.listen(0, '127.0.0.1', ok)); try { const e = await fails(cmsConnector(cfg('wordpress', { baseUrl: `http://127.0.0.1:${(real.address() as AddressInfo).port}/wordpress` })).deploy({ name: 'x', page: page() })); expect(e).toMatchObject({ vendorCode: 'MARKUP_CHANGED', externalId: expect.stringMatching(/^\d+$/), message: expect.stringMatching(/It removed: form/) }); } finally { real.close(); }
   });
 });

@@ -4,7 +4,7 @@ import { BrandBook, Condition, ElementPatch, LibraryConfig, ModuleDef, elementsO
 import { GalleyError, ROLE_PERMISSIONS, applyOps, assertLibrary, authorize, type Declined, type Op } from '@galley/governance';
 import { LLM_PROVIDERS, LlmError, complete, type LlmConfig } from '@galley/ai';
 import { renderVariant } from '@galley/compiler';
-import { PROVIDERS, hrConnector, mailboxConnector, assetConnector, emailConnector, reviewConnector, workConnector, type ConnectionConfig } from '@galley/connectors';
+import { PROVIDERS, hrConnector, mailboxConnector, assetConnector, cmsConnector, emailConnector, reviewConnector, workConnector, type ConnectionConfig } from '@galley/connectors';
 import { PROFILES, SIMULATION_NOTE } from '@galley/renderer';
 import { COOKIE, startSession } from '../auth.js';
 import { checkPassword, encrypt, hashToken } from '../crypto.js';
@@ -13,6 +13,7 @@ import { audit, listAudit, verifyChain } from '../services/audit.js';
 import { latestModules, loadLibrary, visibleSegmentSets } from '../services/library.js';
 import { assertPublicUrl } from '../services/assets.js';
 import { ssoConfig } from '../services/directory.js';
+import { MCP, McpService, briefReady } from '../services/mcp.js';
 import { loadConnection, toConfig, upstream } from '../services/release.js';
 import { renderOptions } from '../services/documents.js';
 import { llmConfig } from '../services/settings.js';
@@ -146,8 +147,8 @@ export function adminRoutes(app: App, s: Services) {
   app.get('/share/:token/:file', { schema: { hide: true, params: z.object({ token: z.string(), file: z.string().regex(/^(\d+\.png|proof\.pdf)$/) }) } }, async (req, reply) => { const r = await shared(req.params.token), pdf = req.params.file === 'proof.pdf', key = pdf ? r.objectKey : r.items[parseInt(req.params.file)]?.objectKey; if (!key) throw new GalleyError('NOT_FOUND', 'File not found.'); return reply.header('cache-control', 'private, max-age=3600').header('cross-origin-resource-policy', 'cross-origin').type(pdf ? 'application/pdf' : 'image/png').send((await d.storage.get(key)).body); });
 
   // ---------- Connections ----------
-  const con = ['Settings'], cview = (c: typeof t.connections.$inferSelect) => ({ id: c.id, provider: c.provider, kind: PROVIDERS[c.provider as keyof typeof PROVIDERS]?.kind, name: c.name, base_url: c.baseUrl, sandbox: c.sandbox, library_ids: c.libraryIds, settings: c.settings });
-  app.get('/v1/connections', { schema: { tags: con, summary: 'List connected platforms' } }, async (req) => { const a = await s.actor(req); authorize(a, 'email.read', 'emails:read'); return { data: (await db.select().from(t.connections).where(and(eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).orderBy(asc(t.connections.name))).map(cview) }; });
+  const hub = new McpService(d), con = ['Settings'], cview = (c: typeof t.connections.$inferSelect) => ({ id: c.id, provider: c.provider, kind: PROVIDERS[c.provider as keyof typeof PROVIDERS]?.kind, name: c.name, base_url: c.baseUrl, sandbox: c.sandbox, library_ids: c.libraryIds, settings: c.settings });
+  app.get('/v1/connections', { schema: { tags: con, summary: 'List connected platforms' } }, async (req) => { const a = await s.actor(req); authorize(a, 'email.read', 'emails:read'); const ready = await briefReady(db, a.tenantId); /* A tool server counts as a work tool once it can get briefs. */ return { data: (await db.select().from(t.connections).where(and(eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).orderBy(asc(t.connections.name))).flatMap((c) => (c.provider !== MCP ? [cview(c)] : ready.has(c.id) ? [{ ...cview(c), kind: 'work' }] : [])) }; });
   app.get('/v1/providers', { schema: { tags: con, summary: 'List platforms that can be connected' } }, async (req) => { authorize(await s.actor(req), 'settings.manage'); return { data: { connections: Object.values(PROVIDERS), llm: LLM_PROVIDERS } }; });
   app.post('/v1/connections', { schema: { tags: con, summary: 'Connect a platform', body: z.object({ provider: z.string(), name: z.string().min(1).max(100), base_url: z.url(), auth_url: z.url().optional(), credentials: z.record(z.string(), z.string()), settings: z.record(z.string(), z.unknown()).default({}), library_ids: z.array(z.string()).default([]) }) } }, async (req, reply) => {
     const a = await s.actor(req); authorize(a, 'settings.manage'); const b = req.body, p = (Object.hasOwn(PROVIDERS, b.provider) ? PROVIDERS[b.provider as keyof typeof PROVIDERS] : undefined);
@@ -156,7 +157,7 @@ export function adminRoutes(app: App, s: Services) {
     // Only the bundled sandbox may be a local address. Anything else would let the server probe its own network.
     const inSandbox = (u: string) => { const x = new URL(u); return x.origin === new URL(env.SANDBOX_URL).origin && !x.username && !x.password; }, urls = [b.base_url, ...(b.auth_url ? [b.auth_url] : [])], sandbox = urls.every(inSandbox);
     if (!sandbox) for (const u of urls) await assertPublicUrl(u);
-    try { if (p.kind === 'email') emailConnector(cfg); else if (p.kind === 'work') workConnector(cfg); else if (p.kind === 'assets') assetConnector(cfg); else if (p.kind === 'people') hrConnector(cfg); else if (p.kind === 'mailbox') mailboxConnector(cfg); else reviewConnector(cfg); } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
+    try { if (p.kind === 'email') emailConnector(cfg); else if (p.kind === 'work') workConnector(cfg); else if (p.kind === 'assets') assetConnector(cfg); else if (p.kind === 'people') hrConnector(cfg); else if (p.kind === 'mailbox') mailboxConnector(cfg); else if (p.kind === 'cms') cmsConnector(cfg); else reviewConnector(cfg); } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
     return db.transaction(async (tx) => { const [c] = await tx.insert(t.connections).values({ tenantId: a.tenantId, provider: p.id, name: b.name, baseUrl: b.base_url, authUrl: b.auth_url ?? null, credentials: encrypt(JSON.stringify(b.credentials), env.SECRET_KEY), settings: b.settings, sandbox, libraryIds: b.library_ids }).returning(); await audit(tx, a, 'connection.created', { type: 'connection', id: c!.id }, { provider: p.id, name: b.name }); return reply.code(201).send({ data: cview(c!) }); });
   });
   app.patch('/v1/connections/:id', { schema: { tags: con, summary: 'Rename a connection or change who can use it', params: Id, body: z.object({ name: z.string().min(1).max(100), library_ids: z.array(z.string()) }).partial().strict() } }, async (req) => {
@@ -165,7 +166,9 @@ export function adminRoutes(app: App, s: Services) {
   });
   app.delete('/v1/connections/:id', { schema: { tags: con, summary: 'Disconnect a platform and erase its credentials', params: Id } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'settings.manage');
-    return db.transaction(async (tx) => { const [c] = await tx.update(t.connections).set({ disconnectedAt: new Date(), credentials: '' }).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).returning(); if (!c) throw new GalleyError('NOT_FOUND', 'Connection not found.'); await audit(tx, a, 'connection.removed', { type: 'connection', id: c.id }, { provider: c.provider, name: c.name }); return { ok: true }; });
+    const gone = await db.transaction(async (tx) => { const [was] = await tx.select().from(t.connections).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId))).for('update'); const [c] = await tx.update(t.connections).set({ disconnectedAt: new Date(), credentials: '' }).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).returning(); if (!c) throw new GalleyError('NOT_FOUND', 'Connection not found.'); if (c.provider === MCP) await hub.forget(tx, c.id); await audit(tx, a, 'connection.removed', { type: 'connection', id: c.id }, { provider: c.provider, name: c.name }); return was!; });
+    if (gone.provider === MCP) await hub.revoke(gone);
+    return { ok: true };
   });
   /** A connection limited to some libraries is invisible to people who work only in others. */
   const reach = async (a: Awaited<ReturnType<typeof s.actor>>, id: string) => { const c = await loadConnection(db, a.tenantId, id); if (c.libraryIds.length && a.libraryIds.length && !c.libraryIds.some((l) => a.libraryIds.includes(l))) throw new GalleyError('NOT_FOUND', 'Connection not found.'); return c; };
@@ -177,7 +180,6 @@ export function adminRoutes(app: App, s: Services) {
     await db.transaction((tx) => audit(tx, a, 'image.imported', { type: 'image', id: row.id }, { connection: c.name, path: b.path }));
     return reply.code(201).send({ data: view(row) });
   });
-  app.get('/v1/briefs/:connection/:task', { schema: { tags: ['AI drafting'], summary: 'Read a brief from a work tool', params: z.object({ connection: z.string(), task: z.string().max(100) }) } }, async (req) => { const a = await s.actor(req); authorize(a, 'email.edit', 'emails:write'); const c = await reach(a, req.params.connection); try { return { data: await workConnector(toConfig(c, env.SECRET_KEY)).getBrief(req.params.task) }; } catch (e) { throw upstream(e); } });
   app.get('/v1/settings/llm', { schema: { tags: con, summary: 'Which model writes drafts' } }, async (req) => { const a = await s.actor(req); authorize(a, 'library.read', 'libraries:read'); const c = await llmConfig(d, a.tenantId); return { data: { provider: c.provider, label: LLM_PROVIDERS.find((p) => p.id === c.provider)?.label, model: c.model, base_url: c.baseUrl ?? null, has_key: !!c.apiKey } }; });
   app.put('/v1/settings/llm', { schema: { tags: con, summary: 'Choose the model that writes drafts', body: z.object({ provider: z.enum(LLM_PROVIDERS.map((p) => p.id)), model: z.string().min(1).max(200), base_url: z.url().optional(), api_key: z.string().max(500).optional() }) } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'settings.manage'); const b = req.body, p = LLM_PROVIDERS.find((x) => x.id === b.provider)!, [old] = await db.select().from(t.llmConfigs).where(eq(t.llmConfigs.tenantId, a.tenantId));

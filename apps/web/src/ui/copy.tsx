@@ -1,0 +1,4 @@
+'use client';
+import type { ReactNode } from 'react'; import { IconButton, useToast } from './kit';
+/** An address to paste into another product. */
+export function Copy({ label, value, hint }: { label: string; value: string; hint?: ReactNode }) { const toast = useToast(); return <div><p className="text-sm font-semibold">{label}</p><div className="mt-1.5 flex items-center gap-2 rounded-ctl bg-well py-1 pr-1 pl-3"><code className="min-w-0 flex-1 font-mono text-sm break-all">{value}</code><IconButton icon="copy" label={`Copy ${label.toLowerCase()}`} onClick={() => void navigator.clipboard.writeText(value).then(() => toast('Copied.', 'go'), () => toast('Your browser did not allow copying. Select the text instead.', 'stop'))} /></div>{hint && <p className="mt-1.5 text-xs text-soft">{hint}</p>}</div>; }

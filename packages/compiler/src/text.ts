@@ -2,7 +2,7 @@ import type { Dialect } from './dialects.js';
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** Copy that happens to contain a platform's own script syntax must reach the inbox as text, never run. */
-const defuse = (s: string) => s.replace(/\{(?=[{%$#])/g, '&#123;').replace(/%(?=%)|(?<=%)%/g, '&#37;').replace(/\$(?=[{!a-zA-Z])/g, '&#36;').replace(/#(?=(?:set|if|else|elseif|end|foreach|include|parse|evaluate|macro|define|stop)\b)/g, '&#35;');
+const defuse = (s: string) => s.replace(/\{(?=[{%$#])/g, '&#123;').replace(/%(?=%)|(?<=%)%/g, '&#37;').replace(/%(?=recipient\b|(?:\w+_)?unsubscribe_)/g, '&#37;').replace(/\$(?=[{!a-zA-Z])/g, '&#36;').replace(/#(?=(?:set|if|else|elseif|end|foreach|include|parse|evaluate|macro|define|stop)\b)/g, '&#35;');
 
 /** Canonical personalization tag: {{first_name|there}}. The part after the bar is the fallback. */
 export const TAG = /\{\{\s*([A-Za-z_][\w.]*)\s*(?:\|\s*([^{}]*?)\s*)?\}\}/g;

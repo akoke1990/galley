@@ -12,7 +12,7 @@ export interface LibraryBrief { id: string; key: string; name: string; region: s
 export interface Me { id: string; name: string; role: Role; permissions: Permission[]; tenant: { name: string } }
 export interface Comment { id: string; parentId: string | null; moduleId: number | null; elementId: number | null; variant: string | null; body: string; author: string; saveVersion: number; resolvedAt: string | null; createdAt: string }
 export interface Render { id: string; kind: 'shots' | 'pdf'; status: 'queued' | 'running' | 'done' | 'failed'; email_id: string | null; content_hash: string | null; error: string | null; created_at: string; share_url: string; file_url: string | null; note: string; name?: string; shots: { profile: string; client: string; variant: string; width: number; height: number; removed: { feature: string; count: number }[]; url: string }[] }
-export interface Connection { id: string; provider: string; kind: 'email' | 'work' | 'review' | 'assets' | 'people' | 'mailbox'; name: string; base_url: string; sandbox: boolean; library_ids: string[] }
+export interface Connection { id: string; provider: string; kind: 'email' | 'work' | 'review' | 'assets' | 'people' | 'mailbox' | 'cms'; name: string; base_url: string; sandbox: boolean; library_ids: string[] }
 export interface AuditRow { seq: number; at: string; actorName: string; via: string; action: string; targetType: string; targetId: string; data: Record<string, unknown>; prevHash: string; hash: string }
 export interface Image { id: string; src: string; url: string; name: string; width: number; height: number; bytes: number; alt: string; approved: boolean }
 export interface SegmentRow { id: string; name: string; condition: Condition; libraryIds: string[] }
