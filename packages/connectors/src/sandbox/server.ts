@@ -5,6 +5,8 @@ import formbody from '@fastify/formbody';
 import multipart from '@fastify/multipart';
 import type { ConnectionConfig, ProviderId } from '../types.js';
 import { SANDBOX_SSO, idpRoutes } from './idp.js';
+import { ENTRA_CREDENTIALS, GOOGLE_ADMIN, SANDBOX_ENTRA, entraRoutes, googleDirectoryRoutes } from './directories.js';
+import { HR_CREDENTIALS, hrRoutes, mailKey, mailRoutes } from './signatures.js';
 import { SANDBOX_MAILGUN, mailgunRoutes } from './mailgun.js';
 import { mcpRoutes } from './mcp.js';
 import { SANDBOX_WP, wordpressRoutes } from './wordpress.js';
@@ -12,7 +14,7 @@ import { SANDBOX_WP, wordpressRoutes } from './wordpress.js';
 /** Local stand-ins for each vendor, built from their public docs. They check auth, content types and versions as documented. */
 type Obj = Record<string, any>;
 interface State { tokens: Set<string>; items: Map<string, Obj>; extra: Record<string, Obj[]>; faults: { status: number; body?: unknown; headers?: Record<string, string>; delayMs?: number }[]; next: number }
-const IDS: ProviderId[] = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem', 'mailgun', 'wordpress'];
+const IDS: ProviderId[] = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem', 'bamboohr', 'googledirectory', 'entra', 'gmail', 'mailgun', 'wordpress'];
 const CREDS = { clientId: 'sandbox-client', clientSecret: 'sandbox-secret-value' };
 const BRAZE_KEY = 'sandbox-braze-key', ASANA_TOKEN = 'sandbox-asana-token', AEM_TOKEN = 'sandbox-aem-token', LOGIN = { site: 'AcmeSandbox', username: 'sandbox.user', password: 'sandbox-password' };
 const AJO_TYPE = 'application/vnd.adobe.ajo.template.v1+json', ORG = 'SANDBOX@AdobeOrg';
@@ -20,10 +22,10 @@ const AJO_TYPE = 'application/vnd.adobe.ajo.template.v1+json', ORG = 'SANDBOX@Ad
 export function sandboxConfig(provider: ProviderId, baseUrl: string): ConnectionConfig {
   const base = `${baseUrl.replace(/\/+$/, '')}/${provider}`, settings: Record<ProviderId, Record<string, unknown>> = {
     sfmc: { categoryId: 10 }, marketo: { folderId: 1017, folderType: 'Program', templateFolderId: 15, fromName: 'Acme Global Financial', fromEmail: 'news@acme.example' }, braze: { tags: ['Galley'] }, ajo: { orgId: ORG, sandboxName: 'dev' },
-    eloqua: { emailGroupId: 1, emailHeaderId: 1, emailFooterId: 1, encodingId: 1 }, veeva: { vaultId: '1776' }, workfront: {}, asana: {}, aem: {}, mailgun: { domain: SANDBOX_MAILGUN.domain, from: 'Acme Global Financial <news@acme.example>' }, wordpress: {},
+    eloqua: { emailGroupId: 1, emailHeaderId: 1, emailFooterId: 1, encodingId: 1 }, veeva: { vaultId: '1776' }, workfront: {}, asana: {}, aem: {}, bamboohr: { mobile: true }, googledirectory: { adminEmail: GOOGLE_ADMIN }, entra: { directoryId: SANDBOX_ENTRA.directoryId }, gmail: {}, mailgun: { domain: SANDBOX_MAILGUN.domain, from: 'Acme Global Financial <news@acme.example>' }, wordpress: {},
   };
-  const credentials: Record<ProviderId, Record<string, string>> = { sfmc: CREDS, marketo: CREDS, braze: { apiKey: BRAZE_KEY }, ajo: CREDS, eloqua: { ...CREDS, ...LOGIN }, veeva: { username: LOGIN.username, password: LOGIN.password }, workfront: CREDS, asana: { accessToken: ASANA_TOKEN }, aem: { accessToken: AEM_TOKEN }, mailgun: { apiKey: SANDBOX_MAILGUN.key }, wordpress: { username: 'editor', applicationPassword: SANDBOX_WP.password } };
-  const auth: Partial<Record<ProviderId, string>> = { sfmc: `${base}/auth`, marketo: `${base}/identity`, ajo: base, eloqua: base, workfront: base };
+  const credentials: Record<ProviderId, Record<string, string>> = { sfmc: CREDS, marketo: CREDS, braze: { apiKey: BRAZE_KEY }, ajo: CREDS, eloqua: { ...CREDS, ...LOGIN }, veeva: { username: LOGIN.username, password: LOGIN.password }, workfront: CREDS, asana: { accessToken: ASANA_TOKEN }, aem: { accessToken: AEM_TOKEN }, bamboohr: HR_CREDENTIALS, entra: ENTRA_CREDENTIALS, googledirectory: provider === 'googledirectory' ? { serviceAccountKey: mailKey() } : {}, gmail: provider === 'gmail' ? { serviceAccountKey: mailKey() } : {}, mailgun: { apiKey: SANDBOX_MAILGUN.key }, wordpress: { username: 'editor', applicationPassword: SANDBOX_WP.password } };
+  const auth: Partial<Record<ProviderId, string>> = { sfmc: `${base}/auth`, marketo: `${base}/identity`, ajo: base, eloqua: base, workfront: base, gmail: base, googledirectory: base, entra: base };
   return { provider, baseUrl: base, ...(auth[provider] ? { authUrl: auth[provider] } : {}), credentials: { ...credentials[provider] }, settings: { ...settings[provider] } };
 }
 
@@ -225,6 +227,11 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
     });
     a.get<{ Params: { '*': string } }>('/content/dam/*', async (r, rep) => { const p = r.params['*'], x = DAM[p.slice(0, p.lastIndexOf('/'))]?.find((i) => p.endsWith(`/${fileOf(i.title)}`)); return x ? rep.type('image/png').send(picture(600, 300, ...x.colors)) : rep.code(404).send(missing); });
   });
+
+  vendor('bamboohr', hrRoutes);
+  vendor('googledirectory', googleDirectoryRoutes);
+  vendor('entra', entraRoutes);
+  vendor('gmail', mailRoutes);
 
   const url = await app.listen({ port: opt.port ?? 0, host: opt.host ?? '127.0.0.1' });
   return { url, close: async () => { app.server.closeAllConnections(); await app.close(); } };

@@ -39,6 +39,8 @@ A screen has one solid green button, for the next step. Everything else is outli
 
 A dynamic module embeds its Segment Set by value, so a later admin edit cannot change an approved document. Each segment stores overrides on the base elements. `enumerateVariants` returns every audience combination and refuses to run past 64 rather than skip any.
 
+A document's `channel` is `email`, `landing_page` or `signature`. A signature uses the same write path, approvals and audit, and compiles to a table fragment instead of a page. Personal details are not in it: they are merged from `employees` when it is drawn. A module instance may carry `when` (countries, dates), and approval covers every resulting version. See [SIGNATURES.md](SIGNATURES.md).
+
 ## Error contract
 
 | Code | HTTP | Meaning |

@@ -22,6 +22,10 @@ it('a Brand Book change after approval blocks release until a new review', async
   const r = await marketer('POST', `/v1/emails/${id}/deploy`, { connection_id: conn });
   expect([r.status, r.body.error.code]).toEqual([409, 'RELEASE_BLOCKED']);
   expect(r.body.error.message).toContain('changed how this email renders');
+  // The way out has to work: the same content, sent for signatures again.
+  const mail = (await marketer('GET', `/v1/emails/${id}`)).body.data;
+  expect((await marketer('POST', `/v1/emails/${id}/review`, { save_version: mail.save_version })).body.data.status).toBe('open');
+  expect((await marketer('GET', `/v1/emails/${id}`)).body.data.status).toBe('in_review');
 });
 it('exporting an unknown audience is an error, not the default audience', async () => {
   const id = w.seeded.emails.deposit;

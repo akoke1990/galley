@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Client } from '@modelcontextprotocol/client';
+import { addSignatureSamples } from '../../api/src/db/demo-signatures.js';
 import { stack, type Stack, type Tool } from './setup.js';
 
 let s: Stack, client: Client, tool: Tool, token: string;
@@ -212,6 +213,12 @@ describe('other tools', () => {
     expect((await tool('galley_list_emails', { types: ['deployed'], tags: ['service', 'nope'] })).data.emails.map((e: any) => e.name)).toEqual(['Mobile deposit limits']);
     expect((await tool('galley_list_emails', { has_been_uploaded: 1, fields: 'name' })).data.emails).toEqual([{ id, name: 'Mobile deposit limits' }]);
     expect((await tool('galley_list_emails', { tags: ['service', 'nope'], tags_match_criteria: 'all' })).data.total).toBe(0);
+  });
+  it('employee signatures stay out of reach', async () => {
+    await addSignatureSamples(s.w.d); const { id } = (await (await s.w.as('brand'))('GET', '/v1/signatures')).body.data[0], me = await s.connect((await s.signIn('brand')).access);
+    const lib = (await me.tool('galley_get_libraries', { library_key: 'retail_banking' })).data; expect(lib.templates.some((x: any) => x.channel === 'signature')).toBe(false); expect(lib.modules.some((m: any) => m.key.startsWith('sig_'))).toBe(false);
+    expect((await me.tool('galley_list_emails', { page_size: 30 })).data.emails.some((e: any) => e.channel === 'signature')).toBe(false);
+    for (const [name, args] of [['galley_read_email', { emailId: id }], ['galley_copy_email', { emailId: id, name: 'Copy' }], ['galley_update_email_settings', { emailId: id, name: 'Mine' }]] as const) expect([name, (await me.tool(name, args)).data.error.code]).toEqual([name, 'PERMISSION_DENIED']);
   });
   it('a person limited to one library sees nothing else', async () => {
     const r = await s.connect((await s.signIn('retail')).access);

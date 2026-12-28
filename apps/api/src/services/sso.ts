@@ -27,7 +27,9 @@ export function safeNext(next: string | undefined, env: Env): string {
 // ---------- Which addresses may be called ----------
 const onThisComputer = (url: string) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
 /** The bundled sandbox lets anyone sign in as anyone, so it counts only while the web app itself is on this computer. */
-export const isSandboxIssuer = (env: Env, issuer: string) => { const u = new URL(issuer); return onThisComputer(env.WEB_URL) && onThisComputer(env.SANDBOX_URL) && u.origin === new URL(env.SANDBOX_URL).origin && !u.username && !u.password && u.pathname.replace(/\/$/, '') === SANDBOX_SSO.path; };
+/** Stand-ins may vouch for people only while the app and the sandbox both run on this computer. */
+export const sandboxAllowed = (env: Env) => onThisComputer(env.WEB_URL) && onThisComputer(env.SANDBOX_URL);
+export const isSandboxIssuer = (env: Env, issuer: string) => { const u = new URL(issuer); return sandboxAllowed(env) && u.origin === new URL(env.SANDBOX_URL).origin && !u.username && !u.password && u.pathname.replace(/\/$/, '') === SANDBOX_SSO.path; };
 async function assertEndpoint(env: Env, issuer: string, url: string): Promise<void> {
   const refuse = () => new GalleyError('VALIDATION', 'The sign-in service must use public https addresses.');
   let u: URL; try { u = new URL(url); } catch { throw refuse(); }

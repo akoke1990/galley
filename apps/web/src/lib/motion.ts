@@ -17,3 +17,14 @@ export function morph(d: Document, html: string): boolean {
   a.forEach((m, i) => { const n = b[i]!; if (plain(m) === plain(n)) return; const els = [...m.querySelectorAll<HTMLElement>('[data-g-el]')], to = [...n.querySelectorAll<HTMLElement>('[data-g-el]')]; if (els.length === to.length && els.every((e, k) => e.dataset.gEl === to[k]!.dataset.gEl)) els.forEach((e, k) => { if (e.outerHTML !== to[k]!.outerHTML) { const c = d.importNode(to[k]!, true); e.replaceWith(c); show(c); } }); if (plain(m) !== plain(n)) { const c = d.importNode(n, true); m.replaceWith(c); show(c); } });
   return true;
 }
+
+/** Fills the same signature in for someone else. Only what differs between the two people moves, so the eye goes to what changed. */
+export function turn(d: Document, html: string, way = 1): void {
+  const next = new DOMParser().parseFromString(html, 'text/html'), spot = (e: HTMLElement) => ({ html: e.outerHTML, top: e.getBoundingClientRect().top }), was = new Map([...d.querySelectorAll<HTMLElement>('[data-g-el]')].map((e) => [e.dataset.gEl!, spot(e)]));
+  d.body.replaceChildren(...[...next.body.childNodes].map((n) => d.importNode(n, true))); if (calm() || !was.size) return;
+  for (const e of d.querySelectorAll<HTMLElement>('[data-g-el]')) {
+    const a = was.get(e.dataset.gEl!), b = spot(e);
+    if (a?.html !== b.html) e.animate([{ transform: `translateX(${way * 14}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: OUT });
+    else if (Math.abs(a.top - b.top) > 1) e.animate([{ transform: `translateY(${a.top - b.top}px)` }, { transform: 'none' }], { duration: 240, easing: OUT });
+  }
+}

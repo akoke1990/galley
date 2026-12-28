@@ -51,7 +51,8 @@ export function buildServer(connect: (ctx: { http?: { authInfo?: { extra?: Recor
       try { return await run(args as z.infer<I>, connect(ctx as never)); } catch (e) { return failure(e); }
     });
   }
-  const library = async (api: Api, key: string) => (await api.get<{ data: Lib }>(`/v1/libraries/${seg(key)}`)).data;
+  // Signatures are written and released only in Galley, where the API refuses assistants. Their templates and modules would only lead to a dead end.
+  const library = async (api: Api, key: string) => { const l = (await api.get<{ data: Lib }>(`/v1/libraries/${seg(key)}`)).data; return { ...l, templates: l.templates.filter((t) => t.channel !== 'signature'), modules: l.modules.filter((m) => m.channels.some((c) => c !== 'signature')) }; };
   const readEmail = async (api: Api, id: string) => (await api.get<{ data: Email }>(`/v1/emails/${seg(id)}`)).data;
   const edit = async (api: Api, id: string, ops: object[], save_version?: number) => (await api.patch<{ data: Written }>(`/v1/emails/${seg(id)}/content`, { ops, ...(save_version !== undefined ? { save_version } : {}) })).data;
   const upload = async (api: Api, id: string, url: string) => (await api.post<{ data: { src: string }[] }>('/v1/images/from-urls', { email_id: id, urls: [url] })).data[0]!.src;

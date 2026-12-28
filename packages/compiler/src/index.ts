@@ -5,3 +5,4 @@ export * from './landing.js';
 export * from './dialects.js';
 export * from './compile.js';
 export * from './export.js';
+export * from './signature.js';

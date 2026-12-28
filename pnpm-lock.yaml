@@ -221,6 +221,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.700.0
         version: 3.1197.0
+      '@azure/msal-browser':
+        specifier: ^5.32.0
+        version: 5.32.0
       '@fastify/cookie':
         specifier: ^11.0.0
         version: 11.1.6
@@ -263,9 +266,15 @@ importers:
       bullmq:
         specifier: ^6.9.0
         version: 6.9.3(ioredis@5.11.1)(pg@8.23.1)
+      cheerio:
+        specifier: ^1.0.0
+        version: 1.2.0
       drizzle-orm:
         specifier: ^0.45.0
         version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       fastify:
         specifier: ^5.12.0
         version: 5.12.10
@@ -278,6 +287,9 @@ importers:
       ioredis:
         specifier: ^5.4.0
         version: 5.11.1
+      jose:
+        specifier: ^6.3.1
+        version: 6.3.1
       openid-client:
         specifier: ^6.9.1
         version: 6.9.1
@@ -291,6 +303,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.0
         version: 8.23.1
+      acorn:
+        specifier: ^8.19.2
+        version: 8.19.2
       drizzle-kit:
         specifier: ^0.31.0
         version: 0.31.11
@@ -633,6 +648,14 @@ packages:
     engines: {node: '>=22.12.0'}
     peerDependencies:
       playwright-core: '>= 1.0.0'
+
+  '@azure/msal-browser@5.32.0':
+    resolution: {integrity: sha512-y1d1a7pmVUU9Wm3QrZA5Ci0eO2wcdFsp3kpOb7qOTBeM2VdMJqWXdFKAvZep+CqyNecuZn854aKLIS9W8efkhw==}
+    engines: {node: '>=0.8.0'}
+
+  '@azure/msal-common@16.18.1':
+    resolution: {integrity: sha512-TIVEKteNU/wwaGYhdxr399oRfE/J9XR4tJVW5SSrh5q97sSrjT/FMuJtZx1YrXaRO1zd1vEFreZWEStiL29Hcg==}
+    engines: {node: '>=0.8.0'}
 
   '@babel/code-frame@7.29.20':
     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
@@ -4189,6 +4212,12 @@ snapshots:
     dependencies:
       axe-core: 4.14.1
       playwright-core: 1.66.1
+
+  '@azure/msal-browser@5.32.0':
+    dependencies:
+      '@azure/msal-common': 16.18.1
+
+  '@azure/msal-common@16.18.1': {}
 
   '@babel/code-frame@7.29.20':
     dependencies:
