@@ -54,7 +54,7 @@ export function Slug({ parts, hash }: { parts: (string | false | null | undefine
 export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   useEffect(() => { const d = ref.current; if (open && !d?.open) d?.showModal(); if (!open && d?.open) d.close(); }, [open]);
-  return <dialog ref={ref} aria-labelledby={id} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }} className={`max-h-[88vh] w-[calc(100vw-2rem)] rounded-[18px] bg-sheet p-0 text-ink shadow-lift backdrop:bg-ink/30 motion-safe:open:animate-land ${wide ? 'max-w-4xl' : 'max-w-lg'}`}>{open && <div className="space-y-5 p-6 max-sm:p-5"><header className="flex items-start justify-between gap-4"><h2 id={id} className="title text-2xl">{title}</h2><Button small look="quiet" icon="close" onClick={onClose}>Close</Button></header>{children}</div>}</dialog>;
+  return <dialog ref={ref} aria-labelledby={id} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }} className={`m-auto! max-h-[88vh] w-[calc(100vw-2rem)] rounded-[18px] bg-sheet p-0 text-ink shadow-lift backdrop:bg-ink/30 motion-safe:open:animate-land ${wide ? 'max-w-4xl' : 'max-w-lg'}`}>{open && <div className="space-y-5 p-6 max-sm:p-5"><header className="flex items-start justify-between gap-4"><h2 id={id} className="title text-2xl">{title}</h2><Button small look="quiet" icon="close" onClick={onClose}>Close</Button></header>{children}</div>}</dialog>;
 }
 type ToastTone = 'plain' | 'stop' | 'go';
 const Toasts = createContext<(m: string, tone?: ToastTone) => void>(() => undefined);
