@@ -117,7 +117,7 @@ Super admins set these up under **Sign-in**: OpenID Connect sign-in, company gro
 
 ## Connect a real platform
 
-Demo connections marked **Sandbox** are local stand-ins. Add your own under **Connections**: Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua, Workfront, Asana, Veeva Vault or Experience Manager Assets. The connectors follow each vendor's documentation but have not run against live accounts. Start with a vendor test account and the list in [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md).
+Demo connections marked **Sandbox** are local stand-ins. Add your own under **Connections**: Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua, Mailgun, WordPress, Workfront, Asana, Veeva Vault or Experience Manager Assets. The connectors follow each vendor's documentation but have not run against live accounts. Start with a vendor test account and the list in [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md).
 
 ## Commands
 
@@ -139,6 +139,7 @@ This repository runs on one computer. For a shared deployment, also set up HTTPS
 
 ## Read more
 
+- [docs/CONNECTIONS.md](docs/CONNECTIONS.md): tool servers (MCP), Mailgun and WordPress, and what has been tested
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layout, data model, rule engine, compiler, MCP sign-in
 - [docs/AI.md](docs/AI.md): what AI may suggest, how a person accepts it, limits, and what a provider receives
 - [docs/SPEC_PARITY_MATRIX.md](docs/SPEC_PARITY_MATRIX.md): what matches Stensul, what is simulated, what is not built

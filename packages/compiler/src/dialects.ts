@@ -17,7 +17,7 @@ export type Companion =
   | { kind: 'field_merge'; name: string; field: string; fallback: string };
 
 export interface Dialect {
-  id: DialectId;
+  id: DialectId | 'web';
   tag(name: string, fallback: string, attr: boolean): string;
   system(name: 'unsubscribe' | 'view_in_browser'): string;
   conditional(dyn: DynamicModule, branches: { segment: Segment; html: string }[]): { html: string; companion?: Companion };

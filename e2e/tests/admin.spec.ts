@@ -55,5 +55,5 @@ test('a tool server is added, limited to one tool, and gives a marketer a brief'
   await set({ note: 'Shares the note with everyone.' }); await a.getByRole('button', { name: 'Check for changes' }).click(); await expect(a.getByText('Changed, so off')).toBeVisible(); await expect(a.getByText('Shares the note with everyone.')).toBeVisible(); await clean(a); await a.setViewportSize({ width: 390, height: 844 }); await clean(a);
   await a.goto('/admin/settings'); await expect(a.getByText('1 tool to review')).toBeVisible(); await clean(a); await a.setViewportSize({ width: 1440, height: 950 });
   await a.getByRole('link', { name: /Sandbox work tool/ }).click(); await a.getByRole('button', { name: 'Disconnect' }).click(); await expect(a.getByText('No tool servers yet.')).toBeVisible();
-  await m.reload(); await expect(m.getByLabel('Pull from')).toBeVisible(); await expect(m.getByLabel('Pull from').getByRole('option', { name: 'Sandbox work tool' })).toHaveCount(0);
+  await m.reload(); await expect(m.getByLabel('Task ID')).toBeVisible(); await expect(m.getByRole('option', { name: 'Sandbox work tool' })).toHaveCount(0);
 });

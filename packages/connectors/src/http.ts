@@ -6,6 +6,8 @@ import type { ConnectionConfig, MissingDependency, ProviderId, RequestLog } from
 
 export class ConnectorError extends Error {
   readonly missing?: MissingDependency[];
+  /** Set when something was left on the platform anyway, so the next try updates it instead of adding another. */
+  externalId?: string;
   constructor(readonly provider: ProviderId | 'mcp', readonly status: number, readonly vendorCode: string | undefined, message: string, missing?: MissingDependency[]) {
     super(message);
     this.name = 'ConnectorError';

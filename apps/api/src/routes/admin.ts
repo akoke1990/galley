@@ -4,7 +4,7 @@ import { BrandBook, Condition, ElementPatch, LibraryConfig, ModuleDef, elementsO
 import { GalleyError, ROLE_PERMISSIONS, applyOps, assertLibrary, authorize, type Declined, type Op } from '@galley/governance';
 import { LLM_PROVIDERS, LlmError, complete, type LlmConfig } from '@galley/ai';
 import { renderVariant } from '@galley/compiler';
-import { PROVIDERS, assetConnector, emailConnector, reviewConnector, workConnector, type ConnectionConfig } from '@galley/connectors';
+import { PROVIDERS, assetConnector, cmsConnector, emailConnector, reviewConnector, workConnector, type ConnectionConfig } from '@galley/connectors';
 import { PROFILES, SIMULATION_NOTE } from '@galley/renderer';
 import { COOKIE, startSession } from '../auth.js';
 import { checkPassword, encrypt, hashToken } from '../crypto.js';
@@ -157,7 +157,7 @@ export function adminRoutes(app: App, s: Services) {
     // Only the bundled sandbox may be a local address. Anything else would let the server probe its own network.
     const inSandbox = (u: string) => { const x = new URL(u); return x.origin === new URL(env.SANDBOX_URL).origin && !x.username && !x.password; }, urls = [b.base_url, ...(b.auth_url ? [b.auth_url] : [])], sandbox = urls.every(inSandbox);
     if (!sandbox) for (const u of urls) await assertPublicUrl(u);
-    try { if (p.kind === 'email') emailConnector(cfg); else if (p.kind === 'work') workConnector(cfg); else if (p.kind === 'assets') assetConnector(cfg); else reviewConnector(cfg); } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
+    try { if (p.kind === 'email') emailConnector(cfg); else if (p.kind === 'work') workConnector(cfg); else if (p.kind === 'assets') assetConnector(cfg); else if (p.kind === 'cms') cmsConnector(cfg); else reviewConnector(cfg); } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
     return db.transaction(async (tx) => { const [c] = await tx.insert(t.connections).values({ tenantId: a.tenantId, provider: p.id, name: b.name, baseUrl: b.base_url, authUrl: b.auth_url ?? null, credentials: encrypt(JSON.stringify(b.credentials), env.SECRET_KEY), settings: b.settings, sandbox, libraryIds: b.library_ids }).returning(); await audit(tx, a, 'connection.created', { type: 'connection', id: c!.id }, { provider: p.id, name: b.name }); return reply.code(201).send({ data: cview(c!) }); });
   });
   app.patch('/v1/connections/:id', { schema: { tags: con, summary: 'Rename a connection or change who can use it', params: Id, body: z.object({ name: z.string().min(1).max(100), library_ids: z.array(z.string()) }).partial().strict() } }, async (req) => {

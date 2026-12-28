@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { applyOps, runQa, type Op } from '@galley/governance';
 import { enumerateVariants, type Doc, type SegmentSet } from '@galley/ast';
 import { brand, ctx, library, makeDoc } from '../../governance/test/fixtures.js';
-import { compileFor, compileVariants, renderText, toEml, toZip, trackedUrl, type DialectId } from '../src/index.js';
+import { compileFor, compilePage, compileVariants, renderText, toEml, toZip, trackedUrl, type DialectId } from '../src/index.js';
 
 const opt = { brand, library, resolveAsset: (s: string) => s };
 const set: SegmentSet = { id: 'wealth', name: 'Wealth', locked: true, segments: [
@@ -128,4 +128,15 @@ it('a landing page is semantic HTML with working accordion, carousel and form ma
   expect($('html').attr('lang')).toBe(doc.lang); expect($('main')).toHaveLength(1); expect($('h1').length).toBeGreaterThan(0); expect($('table[role=presentation]')).toHaveLength(0); expect($('meta[name=viewport]')).toHaveLength(1);
   expect($('details summary').text()).toBe('Who can <join>?'); expect($('.carousel [role=group]')).toHaveLength(2); expect($('.carousel [data-dir]')).toHaveLength(2); expect($('script')).toHaveLength(1);
   expect($('form').attr('action')).toBe('https://www.acme.example/lead'); for (const l of $('form label').toArray()) expect($(`[id="${$(l).attr('for')}"]`)).toHaveLength(1); expect($('form input[type=email]').attr('required')).toBeDefined(); expect($('form button').text()).toBe('Request a call');
+});
+describe('a page for a website', () => {
+  const doc = () => { const d = makeDoc(); d.channel = 'landing_page'; return d; }, say = (text: string) => { const d = doc(), e = d.modules.flatMap((m) => m.rows.flatMap((r) => r.columns.flatMap((c) => c.elements))).find((x) => x.type === 'text')!; if (e.type === 'text') e.content = [{ type: 'paragraph', runs: [{ text }] }]; return d; };
+  it('is one wrapped piece whose styles touch nothing outside it', () => {
+    const p = compilePage(doc(), opt), $ = cheerio.load(p.html, null, false), css = $('style').text(); expect($.root().children()).toHaveLength(1); expect(p.html).not.toMatch(/<html|<body|<main|<!DOCTYPE|data-g-/);
+    const rules = css.replace(/@media[^{]*\{((?:[^{}]*\{[^{}]*\})*)\}/g, '$1').match(/[^{}]+(?=\{)/g)!; expect(rules.length).toBeGreaterThan(20); for (const r of rules) for (const x of r.split(',')) expect(x).toMatch(/^\.galley-page( |$)/); expect(css).toContain('@media(max-width:719px){.galley-page .row');
+  });
+  it('shows fallbacks, never sample people, and refuses what only an email can do', () => {
+    const { html } = compilePage(say('Hi {{first_name|there}}, {{city}}!'), opt); expect(html).toContain('Hi there, !'); expect(html).not.toMatch(/Jordan|Boston/);
+    expect(() => compilePage(say('{{system.unsubscribe}}'), opt)).toThrow(/email link/); expect(() => compilePage(makeDoc(), opt)).toThrow(/Only landing pages/); const d = dynamicDoc(); d.channel = 'landing_page'; expect(() => compilePage(d, opt)).toThrow(/audience versions/);
+  });
 });

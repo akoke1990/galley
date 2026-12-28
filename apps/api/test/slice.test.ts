@@ -43,4 +43,15 @@ it('mailgun: stores approved work with what a person still has to do, and refuse
   const held = (await (await fetch(`${w.sandbox}/_state/mailgun`)).json()) as { items: { versions: { template: string }[] }[] }, kept = held.items[0]!.versions[0]!.template; expect(kept).toContain('%unsubscribe_url%'); expect(kept).not.toMatch(/system\.|preview\.galley/);
   const no = await marketer('POST', `/v1/emails/${of('Year-end planning review')}/preflight`, { connection_id: conn }); expect(no.body.error).toMatchObject({ code: 'RELEASE_BLOCKED', message: expect.stringMatching(/no view-in-browser/) });
 });
+it('a landing page goes to a website as a draft, only once approved, and only there', async () => {
+  const site = w.seeded.connections.wordpress!, list = (await marketer('GET', '/v1/emails?page_size=50')).body.data as { id: string; channel: string }[], id = list.find((e) => e.channel === 'landing_page')!.id, held = async () => ((await (await fetch(`${w.sandbox}/_state/wordpress`)).json()) as { items: { status: string; content: string }[] }).items, send = () => marketer('POST', `/v1/emails/${id}/deploy`, { connection_id: site });
+  expect((await marketer('POST', `/v1/emails/${id}/preflight`, { connection_id: w.seeded.connections.braze })).status).toBe(422); expect((await marketer('POST', `/v1/emails/${w.seeded.emails.review}/preflight`, { connection_id: site })).body.error.message).toMatch(/takes landing pages/);
+  expect((await marketer('POST', `/v1/emails/${id}/preflight`, { connection_id: site })).body.data).toMatchObject({ missing: [], notes: expect.any(Array) }); expect((await send()).body.error.code).toBe('RELEASE_BLOCKED'); expect(await held()).toEqual([]);
+  const now = (await marketer('GET', `/v1/emails/${id}`)).body.data; await marketer('POST', `/v1/emails/${id}/review`, { save_version: now.save_version }); for (const who of [lead, reviewer]) await who('POST', `/v1/emails/${id}/review/decision`, { decision: 'approved', content_hash: now.content_hash });
+  expect((await send()).body.error.code).toBe('RELEASE_BLOCKED'); await legal('POST', `/v1/emails/${id}/review/decision`, { decision: 'approved', content_hash: now.content_hash });
+  // A page that came back damaged is a failure, and the next try mends that page instead of adding one.
+  const first = await send(); expect(first.body.data).toMatchObject({ status: 'done', contentHash: now.content_hash, detail: { status: 'created', url: expect.stringContaining('wp-admin') } }); await w.pool.query("update deployments set status = 'failed' where id = $1", [first.body.data.id]);
+  expect((await send()).body.data).toMatchObject({ externalId: first.body.data.externalId, detail: { status: 'updated' } }); const pages = await held(); expect(pages.map((p) => p.status)).toEqual(['draft']); expect(pages[0]!.content).not.toMatch(/Jordan|preview\.galley/);
+  expect((await marketer('GET', `/v1/emails/${id}/deployments`)).body.data).toHaveLength(2);
+});
 it('a retail marketer cannot see wealth work', async () => { expect((await retail('GET', `/v1/emails/${w.seeded.emails.review}`)).status).toBe(404); });
