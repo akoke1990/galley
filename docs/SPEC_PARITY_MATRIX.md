@@ -107,6 +107,9 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | Hash-linked audit log, JSON and CSV export | `apps/api` | Built. Someone with direct database admin rights could rewrite both the log and its saved head, so export or anchor the head hash elsewhere for regulated use | `audit.test.ts`, `lifecycle.spec.ts` f |
 | Figma plugin, two-way | `packages/figma-plugin` | Built, not run inside Figma | `plugin.test.ts`, `people.test.ts` |
 | Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua | `packages/connectors` | Sandbox | `connectors.test.ts`, `lifecycle.spec.ts` f |
+| Mailgun templates | `connectors/mailgun.ts`, `compiler/mailgun.ts` | Sandbox. Template code also run on Mailgun’s own engine | `connectors.test.ts`, `mailgun.test.ts`, `slice.test.ts` |
+| WordPress: landing pages as drafts | `connectors/wordpress.ts` | Built. Run against a local WordPress 6.9.4, not a hosted site | `wordpress.live.test.ts`, `slice.test.ts`, `lifecycle.spec.ts` |
+| Tool servers: Galley as an MCP client, for briefs | `connectors/mcp`, `services/mcp.ts` | Sandbox. No real sign-in tested | `mcp-hub.test.ts`, `guard.test.ts`, `admin.spec.ts` |
 | Workfront, Asana, Veeva Vault | `packages/connectors` | Sandbox | `connectors.test.ts`, `people.test.ts` |
 | Adobe Experience Manager Assets: browse and copy in | `connectors/assets.ts` | Sandbox | `connectors.test.ts`, `builder.spec.ts` |
 | ZIP, HTML, EML export | `compiler/export.ts` | Built | `compiler.test.ts` |

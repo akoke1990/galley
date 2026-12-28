@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'; import { SANDBOX } from '../env.js'; import { canvas, choices, choose, expect, fillLine, saved, test } from './kit.js';
+import type { Page } from '@playwright/test'; import { AxeBuilder } from '@axe-core/playwright'; import { SANDBOX, WEB } from '../env.js'; import { canvas, choices, choose, expect, fillLine, saved, test } from './kit.js';
 test.describe.configure({ mode: 'serial' });
 const name = 'Year-end client reviews'; let url = '', id = '', m: Page;
 const section = (p: Page, n: string) => p.getByRole('complementary', { name: 'Sections' }).getByRole('listitem').getByRole('button', { name: new RegExp(`^${n}`) }).first();
@@ -68,4 +68,13 @@ test('f. the approved version reaches the platform and the audit trail shows the
   for (const x of ['Created', 'Draft written by model', 'Edit refused', 'Edited', 'Checks run', 'Stacked PDF created', 'Render test run', 'Review requested', 'Note added', 'Approved', 'Deployed']) await expect(log.getByText(x, { exact: true }).first()).toBeVisible();
   await expect(log.getByText('Approved', { exact: true })).toHaveCount(3);
   await admin.goto('/audit'); await admin.getByRole('button', { name: 'Verify log' }).click(); await expect(admin.getByText(/^All \d+ entries are intact\./)).toBeVisible(); expect(id).toBeTruthy();
+});
+test('an approved landing page is saved on a website as a draft', async ({ as }) => {
+  const p = await as('marketer'), page = ((await (await p.request.get('/api/v1/emails?page_size=50')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Planning review request page')!, read = async () => (await (await p.request.get(`/api/v1/emails/${page.id}`)).json()).data as { save_version: number; content_hash: string }, now = await read(), headers = { origin: WEB };
+  await p.goto(`/emails/${page.id}/release`); await expect(p.getByRole('button', { name: 'Save as a draft page' })).toBeDisabled();
+  expect((await p.request.post(`/api/v1/emails/${page.id}/review`, { headers, data: { save_version: now.save_version } })).status()).toBe(200);
+  for (const r of ['lead', 'reviewer', 'legal'] as const) expect((await (await as(r)).request.post(`/api/v1/emails/${page.id}/review/decision`, { headers, data: { decision: 'approved', content_hash: now.content_hash } })).status()).toBe(200);
+  await p.reload(); await expect(p.getByLabel('Website')).toBeVisible(); await p.getByRole('button', { name: 'Check the website' }).click(); await expect(p.getByText(/has everything this page needs/)).toBeVisible(); await p.getByRole('button', { name: 'Save as a draft page' }).click(); await expect(p.getByText('Created', { exact: true })).toBeVisible();
+  const held = (await (await fetch(`${SANDBOX}/_state/wordpress`)).json()) as { items: { status: string; title: string }[] }; expect(held.items).toEqual([expect.objectContaining({ status: 'draft', title: 'Request a planning review' })]);
+  for (const width of [1440, 1024, 390]) { await p.setViewportSize({ width, height: 900 }); const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze(); expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]!.target}`)).toEqual([]); expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0); }
 });

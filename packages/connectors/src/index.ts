@@ -1,16 +1,23 @@
 import { aem } from './assets.js';
 import { ajo, braze, eloqua, marketo, sfmc } from './email.js';
 import { ConnectorError } from './http.js';
-import type { AssetConnector, ConnectionConfig, EmailConnector, ProviderId, ReviewConnector, WorkConnector } from './types.js';
+import { mailgun } from './mailgun.js';
+import type { AssetConnector, CmsConnector, ConnectionConfig, EmailConnector, ProviderId, ReviewConnector, WorkConnector } from './types.js';
+import { wordpress } from './wordpress.js';
 import { asana, veeva, workfront } from './work.js';
 
 export * from './types.js';
 export { ConnectorError, clearTokenCache } from './http.js';
 export { startSandbox, sandboxConfig } from './sandbox/server.js';
 export { SANDBOX_PEOPLE, SANDBOX_SSO } from './sandbox/idp.js';
+export { SANDBOX_MAILGUN } from './sandbox/mailgun.js';
+export { SANDBOX_WP } from './sandbox/wordpress.js';
+export { INJECTED, SANDBOX_MCP } from './sandbox/mcp.js';
+export { Outbound, OutboundError, isPublicIp } from './guard.js';
+export * as mcp from './mcp/index.js';
 
-export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean }
-export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }
+export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean; hint?: string; options?: { value: string; label: string }[] }
+export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets' | 'cms'; needsAuthUrl: boolean; /** Set when the vendor has a few fixed addresses. */ addresses?: { value: string; label: string }[]; credentials: FieldMeta[]; settings: FieldMeta[] }
 const f = (name: string, label: string, o: Omit<FieldMeta, 'name' | 'label'> = {}): FieldMeta => ({ name, label, ...o });
 const client = [f('clientId', 'Client ID', { required: true }), f('clientSecret', 'Client secret', { required: true, secret: true })];
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
@@ -23,6 +30,8 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   workfront: { id: 'workfront', label: 'Adobe Workfront', kind: 'work', needsAuthUrl: true, credentials: client, settings: [f('apiVersion', 'API version'), f('scope', 'OAuth scopes')] },
   asana: { id: 'asana', label: 'Asana', kind: 'work', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [] },
   aem: { id: 'aem', label: 'Adobe Experience Manager Assets', kind: 'assets', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [f('rootFolder', 'Only show this folder')] },
+  mailgun: { id: 'mailgun', label: 'Mailgun', kind: 'email', needsAuthUrl: false, addresses: [{ value: 'https://api.mailgun.net', label: 'United States' }, { value: 'https://api.eu.mailgun.net', label: 'European Union' }], credentials: [f('apiKey', 'API key', { required: true, secret: true })], settings: [f('domain', 'Sending domain', { required: true }), f('from', 'From address', { hint: 'Saved with the template. For example: Acme <news@acme.example>' }), f('replyTo', 'Reply address'), f('values', 'Where personal details are passed', { options: [{ value: 'recipient', label: 'For each person (recipient-variables)' }, { value: 'shared', label: 'Once for the message (t:variables)' }] })] },
+  wordpress: { id: 'wordpress', label: 'WordPress', kind: 'cms', needsAuthUrl: false, credentials: [f('username', 'User name', { required: true }), f('applicationPassword', 'Application password', { required: true, secret: true, hint: 'Made in WordPress under Users > Profile. It is not the password you sign in with.' })], settings: [f('template', 'Page template', { hint: 'The file name your theme uses, for example page-no-title' })] },
 };
 
 function pick<T>(cfg: ConnectionConfig, kind: ProviderMeta['kind'], table: Partial<Record<ProviderId, (c: ConnectionConfig) => T>>): T {
@@ -33,7 +42,8 @@ function pick<T>(cfg: ConnectionConfig, kind: ProviderMeta['kind'], table: Parti
   if (absent.length) throw new ConnectorError(cfg.provider, 0, 'CONFIG', `${meta.label} is missing: ${absent.join(', ')}.`);
   return make(cfg);
 }
-export const emailConnector = (cfg: ConnectionConfig): EmailConnector => pick(cfg, 'email', { sfmc, marketo, braze, ajo, eloqua });
+export const emailConnector = (cfg: ConnectionConfig): EmailConnector => pick(cfg, 'email', { sfmc, marketo, braze, ajo, eloqua, mailgun });
 export const workConnector = (cfg: ConnectionConfig): WorkConnector => pick(cfg, 'work', { workfront, asana });
 export const reviewConnector = (cfg: ConnectionConfig): ReviewConnector => pick(cfg, 'review', { veeva });
 export const assetConnector = (cfg: ConnectionConfig): AssetConnector => pick(cfg, 'assets', { aem });
+export const cmsConnector = (cfg: ConnectionConfig): CmsConnector => pick(cfg, 'cms', { wordpress });

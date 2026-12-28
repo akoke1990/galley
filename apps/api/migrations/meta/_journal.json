@@ -36,6 +36,13 @@
       "when": 1798432086387,
       "tag": "0004_sso_and_scim",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798463346049,
+      "tag": "0005_mcp_tools",
+      "breakpoints": true
     }
   ]
 }

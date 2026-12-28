@@ -53,7 +53,7 @@ export async function seed(d: Deps, opt: { campaigns?: boolean } = {}): Promise<
       const [row] = await tx.insert(t.templates).values({ tenantId, libraryId: libraries[x.library]!, name: x.name, description: x.description, doc }).returning();
       templates[x.name] = row!.id;
     }
-    for (const provider of ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem'] as const) {
+    for (const provider of ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem', 'mailgun', 'wordpress'] as const) {
       const c = sandboxConfig(provider, env.SANDBOX_URL);
       const [row] = await tx.insert(t.connections).values({ tenantId, provider, name: `${PROVIDERS[provider].label} sandbox`, baseUrl: c.baseUrl, authUrl: c.authUrl ?? null, credentials: encrypt(JSON.stringify(c.credentials), env.SECRET_KEY), settings: c.settings, sandbox: true, libraryIds: provider === 'braze' ? [libraries.retail_banking!] : [] }).returning();
       connections[provider] = row!.id;

@@ -57,5 +57,5 @@ test('a brand admin copies a picture in, approves it as a logo and sets the spac
   await p.getByLabel('Spacing scale, in pixels').fill('8, tall'); await expect(p.getByRole('button', { name: 'Save Brand Book' })).toBeDisabled(); await p.getByLabel('Spacing scale, in pixels').fill('8, 16, 20, 24, 28, 32, 40, 48'); await p.getByRole('button', { name: 'Save Brand Book' }).click(); await expect(p.getByText('Brand Book saved.')).toBeVisible(); await expect(p.getByLabel('Spacing scale, in pixels')).toHaveValue('8, 16, 20, 24, 28, 32, 40, 48');
 });
 test('an admin disconnects a platform', async ({ as }) => {
-  const p = await as('admin'); await p.goto('/admin/settings'); const row = p.getByRole('listitem').filter({ hasText: 'Asana sandbox' }); await row.getByRole('button', { name: 'Edit' }).click(); p.once('dialog', (d) => void d.accept()); await p.getByRole('button', { name: 'Disconnect' }).click(); await expect(row).toHaveCount(0);
+  const p = await as('admin'); await p.goto('/admin/settings'); const row = p.getByRole('listitem').filter({ hasText: 'Asana sandbox' }); await row.getByRole('button', { name: 'Edit' }).click(); await p.getByRole('button', { name: 'Disconnect' }).click(); await p.getByRole('alertdialog').getByRole('button', { name: 'Disconnect it' }).click(); await expect(row).toHaveCount(0);
 });
