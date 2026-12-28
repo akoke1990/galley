@@ -36,4 +36,11 @@ it('create, edit, decline, check, approve, deploy, audit', async () => {
   expect(trail).toEqual(['email.deployed', 'review.approved', 'review.approved', 'review.approved', 'review.requested', 'email.edited', 'guardrail.declined', 'guardrail.declined', 'email.edited', 'email.created']);
   expect((await legal('GET', '/v1/audit/verify')).body.data.valid).toBe(true);
 });
+it('mailgun: stores approved work with what a person still has to do, and refuses what its templates cannot do', async () => {
+  const conn = w.seeded.connections.mailgun!, list = (await marketer('GET', '/v1/emails?page_size=50')).body.data as { id: string; name: string }[], of = (n: string) => list.find((e) => e.name === n)!.id, limits = of('Mobile deposit limits');
+  expect((await marketer('POST', `/v1/emails/${limits}/preflight`, { connection_id: conn })).body.data).toMatchObject({ missing: [], notes: [expect.stringMatching(/plain-text/)] });
+  const r = await marketer('POST', `/v1/emails/${limits}/deploy`, { connection_id: conn }); expect(r.body.data).toMatchObject({ status: 'done', externalId: expect.stringMatching(/^mobile-deposit-limits-/), detail: { status: 'created', notes: [expect.any(String)] } });
+  const held = (await (await fetch(`${w.sandbox}/_state/mailgun`)).json()) as { items: { versions: { template: string }[] }[] }, kept = held.items[0]!.versions[0]!.template; expect(kept).toContain('%unsubscribe_url%'); expect(kept).not.toMatch(/system\.|preview\.galley/);
+  const no = await marketer('POST', `/v1/emails/${of('Year-end planning review')}/preflight`, { connection_id: conn }); expect(no.body.error).toMatchObject({ code: 'RELEASE_BLOCKED', message: expect.stringMatching(/no view-in-browser/) });
+});
 it('a retail marketer cannot see wealth work', async () => { expect((await retail('GET', `/v1/emails/${w.seeded.emails.review}`)).status).toBe(404); });

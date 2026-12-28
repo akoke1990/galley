@@ -56,3 +56,31 @@ Slack, Asana and HubSpot need a client ID. The addresses for Braze, Contentful, 
 - A second job, such as finding images.
 - A tool per person. Everyone shares the account that signed in.
 - Client ID metadata documents, which some services accept in place of registration.
+
+## Mailgun
+
+An email platform like the others: approved email only, stored as a template, never sent. Choose the region your account uses, and enter the sending domain and an API key that may manage templates.
+
+- The first deploy creates a template named after the campaign. Its first version is live at once, because Mailgun always makes it so. Nothing is sent by that.
+- Later deploys add a version and do not make it active. The Release page says which version to activate in Mailgun. The same content is never stored twice.
+- Mailgun allows 40 versions of a template. Galley stops there and asks for old ones to be deleted.
+
+### What its templates can express
+
+Mailgun's templates have `if` (has a value) and `equal`, and nothing for size, "contains" or "is not". Galley refuses an email it cannot express, before anything is sent to Mailgun, and names the audience and the reason.
+
+| In Galley | In Mailgun |
+| --- | --- |
+| Name with a fallback | `{{#if recipient.first_name}}…{{else}}fallback{{/if}}` |
+| Has a value, in any combination, with other content for everyone else | Yes. `0` and `false` count as no value |
+| Is one of several values of one attribute | Yes, if people who match nothing see nothing |
+| Is a value, with other content for everyone else | Refused. `equal` shows nothing when it does not match, and Mailgun's engine ignores its `{{else}}` |
+| More than, less than, contains, is not | Refused |
+| View in browser | Refused. Mailgun has no such link |
+| Personal details in the subject | Refused. Mailgun does not document them |
+
+Personal details are read from `recipient.…`, which is where `recipient-variables` arrive. If you pass them once per message with `t:variables` instead, choose that when connecting.
+
+Templates hold no plain-text version. Send with `t:text=yes` so Mailgun makes one.
+
+**Tested:** the calls, against a stand-in built from Mailgun's published API description. The template code, with Mailgun's own open-source engine (`github.com/mailgun/raymond`) on 2026-12-28. **Not tested:** a real Mailgun account.

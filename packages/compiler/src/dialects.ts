@@ -1,10 +1,11 @@
 import type { Condition, Doc, DynamicModule, Predicate, Segment } from '@galley/ast';
+import { mailgun } from './mailgun.js';
 import { esc } from './text.js';
 
 /** The content can't be expressed on the chosen platform. The message is safe to show. */
 export class CompileError extends Error { override name = 'CompileError'; }
 
-export const DIALECTS = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua'] as const;
+export const DIALECTS = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'mailgun'] as const;
 export type DialectId = (typeof DIALECTS)[number];
 /**
  * Something the platform must hold alongside the HTML because it can't run conditions inline.
@@ -107,4 +108,4 @@ export function eloqua(map: FieldMap = {}): Dialect {
     },
   };
 }
-export const dialect = (id: DialectId, map: FieldMap = {}): Dialect => ({ sfmc, marketo, braze, ajo, eloqua })[id](map);
+export const dialect = (id: DialectId, map: FieldMap = {}): Dialect => ({ sfmc, marketo, braze, ajo, eloqua, mailgun })[id](map);

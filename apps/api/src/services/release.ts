@@ -12,7 +12,7 @@ import { loadLibrary } from './library.js';
 import type { ReviewService } from './reviews.js';
 
 export type ConnectionRow = typeof t.connections.$inferSelect;
-const EMAIL_PROVIDERS = new Set(['sfmc', 'marketo', 'braze', 'ajo', 'eloqua']);
+const EMAIL_PROVIDERS = new Set(['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'mailgun']);
 
 export async function loadConnection(db: Db | Tx, tenantId: string, id: string): Promise<ConnectionRow> {
   const [c] = await db.select().from(t.connections).where(and(eq(t.connections.id, id), eq(t.connections.tenantId, tenantId), isNull(t.connections.disconnectedAt)));
@@ -20,6 +20,9 @@ export async function loadConnection(db: Db | Tx, tenantId: string, id: string):
   return c;
 }
 export const toConfig = (c: ConnectionRow, key: string): ConnectionConfig => ({ provider: c.provider as ConnectionConfig['provider'], baseUrl: c.baseUrl, ...(c.authUrl ? { authUrl: c.authUrl } : {}), credentials: JSON.parse(decrypt(c.credentials, key)) as Record<string, string>, settings: c.settings });
+
+/** Attribute names on the platform. Mailgun also needs to know where the sender passes them. */
+const fieldsFor = (c: ConnectionRow): FieldMap => ({ ...((c.settings.fieldMap ?? {}) as FieldMap), ...(c.provider === 'mailgun' && c.settings.values === 'shared' ? { '*': '' } : {}) });
 
 export class ReleaseService {
   constructor(private d: Deps, private reviews: ReviewService) {}
@@ -29,7 +32,7 @@ export class ReleaseService {
     if (!EMAIL_PROVIDERS.has(conn.provider)) throw new GalleyError('VALIDATION', `${conn.name} does not receive emails.`);
     if (conn.libraryIds.length && !conn.libraryIds.includes(row.libraryId)) throw new GalleyError('VALIDATION', `${conn.name} is not connected to this library.`);
     if (row.channel !== 'email') throw new GalleyError('VALIDATION', 'Landing pages are exported as HTML.');
-    try { return { row, conn, ctx, pkg: compileFor(row.doc, conn.provider as DialectId, renderOptions(ctx, this.d.env.API_URL), (conn.settings.fieldMap ?? {}) as FieldMap) }; }
+    try { return { row, conn, ctx, pkg: compileFor(row.doc, conn.provider as DialectId, renderOptions(ctx, this.d.env.API_URL), fieldsFor(conn)) }; }
     catch (e) { if (e instanceof CompileError) throw new GalleyError('RELEASE_BLOCKED', e.message, { reasons: [e.message] }); throw e; }
   }
   /** What the platform is missing, without sending anything. */
@@ -52,7 +55,7 @@ export class ReleaseService {
         const platform = emailConnector(toConfig(conn, this.d.env.SECRET_KEY)), send = { name: `${row.name} [${row.id.slice(0, 8)}]`, package: pkg };
         // Update the copy from the last deploy. If someone deleted it on the platform, create it again.
         const r = await (prev?.externalId ? platform.deploy({ ...send, externalId: prev.externalId }).catch((e: unknown) => { if (e instanceof ConnectorError && e.status === 404) return platform.deploy(send); throw e; }) : platform.deploy(send));
-        const [dep] = await tx.insert(t.deployments).values({ ...base, externalId: r.externalId, status: 'done', detail: { status: r.status, requests: r.requests } }).returning();
+        const [dep] = await tx.insert(t.deployments).values({ ...base, externalId: r.externalId, status: 'done', detail: { status: r.status, requests: r.requests, ...(r.notes?.length ? { notes: r.notes } : {}) } }).returning();
         await tx.update(t.emails).set({ status: 'deployed' }).where(eq(t.emails.id, emailId));
         await audit(tx, actor, 'email.deployed', { type: 'email', id: emailId }, { connection: conn.name, provider: conn.provider, sandbox: conn.sandbox, externalId: r.externalId, contentHash: row.contentHash, result: r.status });
         return { dep: dep! };

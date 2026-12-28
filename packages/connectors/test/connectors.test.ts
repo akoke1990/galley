@@ -13,7 +13,7 @@ const state = async (p: ProviderId) => (await fetch(`${sb.url}/_state/${p}`)).js
 const cfg = (p: ProviderId, o: Partial<ConnectionConfig> = {}) => ({ ...sandboxConfig(p, sb.url), ...o });
 const pkg = (target: DialectId, copy = 'Héllo & welcome', companions: Companion[] = []): Package => ({ target, subject: `Subject ${copy}`, preheader: 'Pre', text: 'Plain', companions, html: `<!DOCTYPE html>\n<html lang="en"><head><style>p{margin:0}</style></head><body style="margin:0">\n<p>${copy}</p>\n</body></html>\n` });
 const fails = async (p: Promise<unknown>): Promise<ConnectorError> => { try { await p; } catch (e) { expect(e).toBeInstanceOf(ConnectorError); return e as ConnectorError; } throw new Error('expected a failure'); };
-const EMAIL = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua'] as const;
+const EMAIL = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'mailgun'] as const;
 
 describe.each(EMAIL)('%s', (p) => {
   it('creates, reads back, updates in place and reads back again', async () => {
@@ -21,7 +21,8 @@ describe.each(EMAIL)('%s', (p) => {
     const made = await c.deploy({ name, package: pkg(p) });
     expect(made).toMatchObject({ status: 'created', externalId: expect.any(String) });
     const got = await c.read(made.externalId);
-    expect(got).toMatchObject({ name, subject: 'Subject Héllo & welcome' });
+    // Mailgun allows only a plain, lower-case name.
+    expect(got).toMatchObject({ name: p === 'mailgun' ? made.externalId : name, subject: 'Subject Héllo & welcome' });
     expect(got.html).toContain('<p>Héllo & welcome</p>');
     expect(got.html).toContain('<style>p{margin:0}</style>');
     const upd = await c.deploy({ name, package: pkg(p, 'Second'), externalId: made.externalId });
@@ -47,6 +48,23 @@ describe.each(EMAIL)('%s', (p) => {
 });
 
 describe('vendor rules', () => {
+  it('mailgun: a new version is saved but never made live, and the same content is stored once', async () => {
+    const c = emailConnector(cfg('mailgun')), a = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun') }); expect(a).toMatchObject({ externalId: 'spring-rates-ab12cd34', status: 'created' }); expect(a.notes!.join()).not.toMatch(/not live/);
+    const b = await c.deploy({ name: 'Spring Rates [ab12cd34]', package: pkg('mailgun', 'Second'), externalId: a.externalId }); expect(b.notes![0]).toMatch(/saved but not live/); await c.deploy({ name: 'x', package: pkg('mailgun', 'Second'), externalId: a.externalId });
+    const t = (await state('mailgun')).items.find((x: any) => x.name === a.externalId); expect(t.versions.map((v: any) => v.active)).toEqual([true, false]); expect(t.versions[1].headers).toEqual({ Subject: 'Subject Second', From: 'Acme Global Financial <news@acme.example>' });
+    expect([...a.requests, ...b.requests].every((r) => r.path.includes('/templates'))).toBe(true);
+  });
+  it('mailgun: a lost answer does not leave a copy, and an edited version is not hidden', async () => {
+    const c = emailConnector(cfg('mailgun')), a = await c.deploy({ name: 'Lost', package: pkg('mailgun') }); expect(await c.deploy({ name: 'Lost', package: pkg('mailgun') })).toMatchObject({ externalId: a.externalId, status: 'updated', notes: [expect.stringMatching(/plain-text/)] });
+    expect(await fails(c.deploy({ name: 'x', package: pkg('mailgun'), externalId: 'gone' }))).toMatchObject({ status: 404 });
+  });
+  it('mailgun: stops at the version limit with a reason', async () => {
+    const c = emailConnector(cfg('mailgun')), { externalId } = await c.deploy({ name: 'Many', package: pkg('mailgun', '0') }); for (let i = 1; i < 40; i++) await c.deploy({ name: 'x', package: pkg('mailgun', String(i)), externalId });
+    expect(await fails(c.deploy({ name: 'x', package: pkg('mailgun', 'one more'), externalId }))).toMatchObject({ vendorCode: 'TOO_MANY_VERSIONS', message: expect.stringMatching(/already has 40 versions/) });
+  });
+  it('mailgun: preflight checks the key and domain and says what templates leave out', async () => {
+    expect(await emailConnector(cfg('mailgun')).preflight(pkg('mailgun'))).toMatchObject({ missing: [], notes: [expect.stringMatching(/t:text=yes/)] }); expect(await fails(emailConnector(cfg('mailgun', { settings: { domain: 'other.example' } })).preflight(pkg('mailgun')))).toMatchObject({ status: 404 });
+  });
   it('reuses a token instead of signing in on each call', async () => {
     const c = emailConnector(cfg('sfmc')), a = await c.deploy({ name: `Cache ${++seq}`, package: pkg('sfmc') }), b = await c.deploy({ name: `Cache ${++seq}`, package: pkg('sfmc') });
     expect([a, b].map((r) => r.requests.filter((q) => q.path.endsWith('/v2/token')).length)).toEqual([1, 0]);

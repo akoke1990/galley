@@ -29,6 +29,8 @@ export function compileFor(doc: Doc, target: DialectId, opt: Base, fields: Field
       if (!seen.has(name)) { seen.add(name); companions.push({ kind: 'field_merge', name, field: bare, fallback: m[2] ?? '' }); }
     }
   }
+  // Mailgun shares one subject between everyone in a batch, and does not document variables in it.
+  if (target === 'mailgun' && doc.settings.subject.match(TAG)) throw new CompileError('Mailgun templates cannot personalize the subject line. Use a subject that suits everyone.');
   const plain = (s: string) => unescape(renderText(s, d));
   return { target, html, subject: plain(doc.settings.subject), preheader: plain(doc.settings.preheader), text: plainText(resolveVariant(doc, { selection: {} }), opt), companions };
 }
