@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, ilike, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, ilike, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { canonicalJson, contentHash, elementsOf, findModule, instantiate, type Doc, type ElementPatch } from '@galley/ast';
 import { GalleyError, Op, applyOps, assertLibrary, authorize, locked, runQa, type Actor, type Declined, type QaReport } from '@galley/governance';
@@ -196,7 +196,8 @@ export class DocumentService {
     if (q.q) w.push(ilike(t.emails.name, `%${q.q.replace(/[\\%_]/g, '\\$&')}%`));
     if (q.status) w.push(eq(t.emails.status, q.status as EmailRow['status']));
     if (q.libraryId) w.push(eq(t.emails.libraryId, q.libraryId));
-    if (q.channel) w.push(eq(t.emails.channel, q.channel as Doc['channel']));
+    // Signatures have their own place, so a plain list of campaigns leaves them out.
+    w.push(q.channel ? eq(t.emails.channel, q.channel as Doc['channel']) : ne(t.emails.channel, 'signature'));
     if (q.lang) w.push(eq(t.emails.lang, q.lang));
     if (q.sourceId) w.push(eq(t.emails.sourceId, q.sourceId));
     if (q.tag) w.push(sql`${t.emails.tags} ? ${q.tag}`);

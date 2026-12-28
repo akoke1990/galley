@@ -110,7 +110,7 @@ export class ReviewService {
   }
   /** Reviews waiting on this person's role. */
   async inbox(actor: Actor) {
-    const rows = await this.d.db.select({ e: { id: t.emails.id, name: t.emails.name, libraryId: t.emails.libraryId, lang: t.emails.lang }, r: t.reviews }).from(t.reviews).innerJoin(t.emails, eq(t.emails.id, t.reviews.emailId)).where(and(eq(t.reviews.tenantId, actor.tenantId), eq(t.reviews.status, 'open'), ...(actor.libraryIds.length ? [inArray(t.emails.libraryId, actor.libraryIds)] : []))).orderBy(asc(t.reviews.createdAt));
+    const rows = await this.d.db.select({ e: { id: t.emails.id, name: t.emails.name, libraryId: t.emails.libraryId, lang: t.emails.lang, channel: t.emails.channel }, r: t.reviews }).from(t.reviews).innerJoin(t.emails, eq(t.emails.id, t.reviews.emailId)).where(and(eq(t.reviews.tenantId, actor.tenantId), eq(t.reviews.status, 'open'), ...(actor.libraryIds.length ? [inArray(t.emails.libraryId, actor.libraryIds)] : []))).orderBy(asc(t.reviews.createdAt));
     const out = [];
     for (const x of rows) { const rv = await currentReview(this.d.db, x.e.id), stage = rv?.stages.find((s) => !s.decision); if (stage) out.push({ email: x.e, stage: { name: stage.name, role: stage.role, dueAt: stage.dueAt, overdue: stage.overdue }, yours: stage.role === actor.role && x.r.requestedBy !== actor.userId, requestedAt: x.r.createdAt }); }
     return out;

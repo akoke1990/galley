@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { ElementPatch, enumerateVariants } from '@galley/ast';
+import { Channel, ElementPatch } from '@galley/ast';
 import { GalleyError, QA_RULES, authorize, moduleLifecycleIssues, type Actor } from '@galley/governance';
 import { readBrief, writeCopy, MAX_BRIEF_CHARS, type DraftResult } from '@galley/ai';
 import { t } from '../db/index.js';
@@ -9,28 +9,28 @@ import { ClientOp, renderOptions, type EmailRow } from '../services/documents.js
 import { currentReview } from '../services/reviews.js';
 import { llmConfig, modelErrors as run } from '../services/settings.js';
 import type { App, Services } from '../server.js';
-import { compileVariants } from '@galley/compiler';
+import { compileVariants, variantsOf } from '@galley/compiler';
 
 const Id = z.object({ id: z.string() }), tags = ['Emails and pages'];
 const Settings = z.object({ title: z.string().max(255), subject: z.string().max(255), preheader: z.string().max(255) }).partial().strict();
 
 export function emailRoutes(app: App, s: Services) {
   const { d, docs, reviews, release } = s, web = d.env.WEB_URL;
-  const brief = (r: EmailRow) => ({ id: r.id, name: r.name, channel: r.channel, lang: r.lang, status: r.status, library_id: r.libraryId, save_version: r.saveVersion, content_hash: r.contentHash, tags: r.tags, source_id: r.sourceId, edit_url: `${web}/emails/${r.id}`, updated_at: r.updatedAt });
+  const brief = (r: EmailRow) => ({ id: r.id, name: r.name, channel: r.channel, lang: r.lang, status: r.status, library_id: r.libraryId, save_version: r.saveVersion, content_hash: r.contentHash, tags: r.tags, source_id: r.sourceId, edit_url: `${web}/${r.channel === 'signature' ? 'signatures' : 'emails'}/${r.id}`, updated_at: r.updatedAt });
   const write = (r: { email: EmailRow; applied: string[]; declined: unknown[] }) => ({ data: { email: { ...brief(r.email), doc: r.email.doc }, applied: r.applied, declined: r.declined } });
 
-  app.get('/v1/emails', { schema: { tags, summary: 'List emails and pages', querystring: z.object({ q: z.string().optional(), status: z.enum(['draft', 'in_review', 'approved', 'deployed']).optional(), library_id: z.string().optional(), channel: z.enum(['email', 'landing_page']).optional(), language: z.string().optional(), tag: z.string().optional(), source_id: z.string().optional(), archived: z.enum(['0', '1']).optional(), page: z.coerce.number().int().min(1).default(1), page_size: z.coerce.number().int().min(1).max(100).default(30) }) } }, async (req) => {
+  app.get('/v1/emails', { schema: { tags, summary: 'List emails and pages', querystring: z.object({ q: z.string().optional(), status: z.enum(['draft', 'in_review', 'approved', 'deployed']).optional(), library_id: z.string().optional(), channel: Channel.optional(), language: z.string().optional(), tag: z.string().optional(), source_id: z.string().optional(), archived: z.enum(['0', '1']).optional(), page: z.coerce.number().int().min(1).default(1), page_size: z.coerce.number().int().min(1).max(100).default(30) }) } }, async (req) => {
     const q = req.query, r = await docs.list(await s.actor(req), { q: q.q, status: q.status, libraryId: q.library_id, channel: q.channel, lang: q.language, tag: q.tag, sourceId: q.source_id, archived: q.archived === '1', page: q.page, pageSize: q.page_size });
     return { data: r.rows.map((x) => ({ ...brief(x as unknown as EmailRow), library: x.libraryName, author: x.author, created_via: x.createdVia })), meta: { total: r.total, page: q.page, page_size: q.page_size } };
   });
-  app.post('/v1/emails', { schema: { tags, summary: 'Create a draft, optionally with content', description: 'Start from exactly one of `template_id`, `copy_of` or `modules`. Content is addressed by position against the source. Declined items are listed and the rest is applied.', body: z.object({ name: z.string().min(1).max(255), library_id: z.string().optional(), template_id: z.string().optional(), copy_of: z.string().optional(), modules: z.array(z.string()).max(60).optional(), channel: z.enum(['email', 'landing_page']).optional(), language: z.string().optional(), tags: z.array(z.string()).optional(), project: z.string().optional(), settings: Settings.optional(), tracking: z.record(z.string(), z.string()).optional(), variation: z.string().optional(), content: z.array(z.object({ position: z.number().int().min(1), elements: z.array(z.object({ position: z.number().int().min(1), patch: ElementPatch })) })).optional() }).strict() } }, async (req, reply) => {
+  app.post('/v1/emails', { schema: { tags, summary: 'Create a draft, optionally with content', description: 'Start from exactly one of `template_id`, `copy_of` or `modules`. Content is addressed by position against the source. Declined items are listed and the rest is applied.', body: z.object({ name: z.string().min(1).max(255), library_id: z.string().optional(), template_id: z.string().optional(), copy_of: z.string().optional(), modules: z.array(z.string()).max(60).optional(), channel: Channel.optional(), language: z.string().optional(), tags: z.array(z.string()).optional(), project: z.string().optional(), settings: Settings.optional(), tracking: z.record(z.string(), z.string()).optional(), variation: z.string().optional(), content: z.array(z.object({ position: z.number().int().min(1), elements: z.array(z.object({ position: z.number().int().min(1), patch: ElementPatch })) })).optional() }).strict() } }, async (req, reply) => {
     const b = req.body;
     return reply.code(201).send(write(await docs.build(await s.actor(req), { name: b.name, libraryId: b.library_id, templateId: b.template_id, copyOf: b.copy_of, moduleKeys: b.modules, channel: b.channel, lang: b.language, tags: b.tags, project: b.project, settings: b.settings, tracking: b.tracking, variation: b.variation, content: b.content })));
   });
   app.get('/v1/emails/:id', { schema: { tags, summary: 'Read an email or page', params: Id } }, async (req) => {
     const actor = await s.actor(req), { row, ctx } = await docs.read(actor, req.params.id), review = await currentReview(d.db, row.id);
     const [qa] = await d.db.select().from(t.qaReports).where(eq(t.qaReports.emailId, row.id)).orderBy(desc(t.qaReports.createdAt)).limit(1);
-    return { data: { ...brief(row), doc: row.doc, project: row.project, brief: row.brief, library: { id: ctx.row.id, key: ctx.row.key, name: ctx.row.name }, tracking: ctx.library.tracking, variants: enumerateVariants(row.doc), review, qa: qa ? { ...qa.report, stale: qa.contentHash !== row.contentHash } : null, module_updates: moduleLifecycleIssues(row.doc, ctx) } };
+    return { data: { ...brief(row), doc: row.doc, project: row.project, brief: row.brief, library: { id: ctx.row.id, key: ctx.row.key, name: ctx.row.name }, tracking: ctx.library.tracking, variants: variantsOf(row.doc), review, qa: qa ? { ...qa.report, stale: qa.contentHash !== row.contentHash } : null, module_updates: moduleLifecycleIssues(row.doc, ctx) } };
   });
   app.patch('/v1/emails/:id/content', { schema: { tags, summary: 'Edit content', description: 'Applies operations in order. Returns 200 when anything was applied, with refused parts under `declined`. Returns 403 with `GUARDRAIL_VIOLATION` or `LOCKED_CONTENT` when nothing could be applied, and 409 when `save_version` is stale.', params: Id, body: z.object({ save_version: z.number().int().optional(), ops: z.array(ClientOp).min(1).max(200), reason: z.string().max(300).optional(), proposal: z.string().max(20_000).optional().describe('The `proposal` value from an AI endpoint, when these operations are the ones you accept from it') }).strict() } }, async (req) => write(await docs.write(await s.actor(req), req.params.id, { ops: req.body.ops, saveVersion: req.body.save_version, reason: req.body.reason, proposal: req.body.proposal })));
   app.patch('/v1/emails/:id', { schema: { tags, summary: 'Rename, tag or archive', params: Id, body: z.object({ name: z.string().min(1).max(255), tags: z.array(z.string()), project: z.string().nullable(), archived: z.boolean() }).partial().strict() } }, async (req) => {
@@ -51,7 +51,7 @@ export function emailRoutes(app: App, s: Services) {
     const { row, ctx } = await docs.read(await s.actor(req), req.params.id);
     let doc = row.doc;
     if (req.query.version) { const [v] = await d.db.select().from(t.emailVersions).where(and(eq(t.emailVersions.emailId, row.id), eq(t.emailVersions.saveVersion, req.query.version))); if (!v) throw new GalleyError('NOT_FOUND', 'Version not found.'); doc = v.doc; }
-    const all = compileVariants(doc, renderOptions(ctx, d.env.API_URL, req.query.annotate === '1')), v = req.query.variant ? all.find((x) => x.key === req.query.variant) : all.at(-1);
+    const all = compileVariants(doc, renderOptions(ctx, d.env.API_URL, req.query.annotate === '1')), v = req.query.variant ? all.find((x) => x.key === req.query.variant) : row.channel === 'signature' ? all[0] : all.at(-1);
     if (!v) throw new GalleyError('NOT_FOUND', 'That audience version does not exist.');
     return reply.header('content-security-policy', "default-src 'none'; img-src http: https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; sandbox allow-scripts").type('text/html; charset=utf-8').send(v.html);
   });
@@ -83,6 +83,7 @@ export function emailRoutes(app: App, s: Services) {
   };
   app.post('/v1/ai/drafts', { config: { rateLimit: { max: 30, timeWindow: '10 minutes' } }, schema: { tags: ai, summary: 'Create a governed draft from a brief', body: z.object({ name: z.string().min(1).max(255), template_id: z.string(), brief: z.string().trim().min(20).max(MAX_BRIEF_CHARS), language: z.string().optional() }) } }, async (req, reply) => {
     const actor = await s.actor(req); authorize(actor, 'email.edit', 'emails:write');
+    const [tpl] = await d.db.select({ doc: t.templates.doc }).from(t.templates).where(and(eq(t.templates.id, req.body.template_id), eq(t.templates.tenantId, actor.tenantId))); if (tpl?.doc.channel === 'signature') throw new GalleyError('VALIDATION', 'AI does not write signatures.');
     const cfg = await llmConfig(d, actor.tenantId), row = await docs.create(actor, { name: req.body.name, templateId: req.body.template_id, lang: req.body.language, brief: req.body.brief });
     const { ctx } = await docs.read({ ...actor, scopes: [...actor.scopes, 'emails:read'] }, row.id);
     return reply.code(201).send(await apply(actor, row, await run(() => writeCopy(cfg, row.doc, ctx, { kind: 'brief', brief: req.body.brief, lang: row.lang })), 'Drafted from a brief'));
@@ -90,6 +91,7 @@ export function emailRoutes(app: App, s: Services) {
   app.post('/v1/emails/:id/ai/translate', { config: { rateLimit: { max: 30, timeWindow: '10 minutes' } }, schema: { tags: ai, summary: 'Translate a linked version', params: Id, body: z.object({ save_version: z.number().int() }) } }, async (req) => {
     const actor = await s.actor(req); authorize(actor, 'email.edit', 'emails:write'); authorize(actor, 'email.edit', 'dynamic-content:write');
     const { row, ctx } = await docs.read({ ...actor, scopes: [...actor.scopes, 'emails:read'] }, req.params.id);
+    if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'AI does not write signatures.');
     if (!row.sourceId) throw new GalleyError('VALIDATION', 'Create a linked translation first.');
     if (row.saveVersion !== req.body.save_version) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again first.', { current: row.saveVersion });
     const cfg = await llmConfig(d, actor.tenantId);

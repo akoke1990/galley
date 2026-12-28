@@ -10,6 +10,7 @@ import { audit } from '../services/audit.js';
 import type { ClientOp } from '../services/documents.js';
 import { services } from '../server.js';
 import { ART, LIBRARIES, PASSWORD, RETAIL_MODULES, SEGMENTS, SETS, SSO_GROUPS, TEMPLATES, USERS, WEALTH_MODULES, brandBook, modules } from './demo.js';
+import { addSignatureSamples } from './demo-signatures.js';
 import { t } from './index.js';
 
 export interface Seeded { tenantId: string; actors: Record<string, Actor>; libraries: Record<string, string>; templates: Record<string, string>; emails: Record<string, string>; connections: Record<string, string>; sets: Record<string, string> }
@@ -156,7 +157,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await storage.init();
   // The deployed campaign needs the platform sandbox. Start one if it is not already running.
   const up = await fetch(`${e.SANDBOX_URL}/_state/braze`).then(() => true, () => false), box = up ? null : await startSandbox({ port: Number(new URL(e.SANDBOX_URL).port) });
-  const r = await seed({ db, env: e, storage, queue: { add: async () => undefined as never } });
-  console.log(r ? `Demo tenant ready: ${Object.keys(r.emails).length} campaigns, ${USERS.length} people.` : 'Demo tenant already exists. Nothing changed.');
+  const d: Deps = { db, env: e, storage, queue: { add: async () => undefined as never } }, r = await seed(d), more = await addSignatureSamples(d);
+  console.log(r ? `Demo tenant ready: ${Object.keys(r.emails).length} campaigns, ${USERS.length} people.` : more.added ? 'Demo tenant already exists. Sample signatures were added to it.' : 'Demo tenant already exists. Nothing changed.');
   await box?.close(); await pool.end();
 }

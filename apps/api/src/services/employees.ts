@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { PERSON_FIELDS, isPersonField, type PersonField } from '@galley/ast';
 import { GalleyError, authorize, type Actor } from '@galley/governance';
 import { safeLink } from '@galley/compiler';
@@ -214,6 +214,7 @@ export class EmployeeService {
     if (input.selfFields?.some((f) => !SELF_FIELDS.includes(f))) throw new GalleyError('VALIDATION', 'People cannot be allowed to change that detail.');
     if (input.outlook !== undefined) authorize(actor, 'settings.manage');
     return this.d.db.transaction(async (tx) => {
+      if (input.outlook && (await tx.select({ id: t.signatureSettings.tenantId }).from(t.signatureSettings).where(and(ne(t.signatureSettings.tenantId, actor.tenantId), sql`${t.signatureSettings.outlook}->>'clientId' = ${input.outlook.clientId}`))).length) throw new GalleyError('VALIDATION', 'Another company here already uses that application ID.');
       const set = { ...(offices ? { offices } : {}), ...(input.selfFields ? { selfFields: input.selfFields } : {}), ...(input.outlook !== undefined ? { outlook: input.outlook } : {}), updatedAt: new Date() };
       await tx.insert(t.signatureSettings).values({ tenantId: actor.tenantId, ...set }).onConflictDoUpdate({ target: t.signatureSettings.tenantId, set });
       await audit(tx, actor, 'signature_settings.updated', { type: 'signature_settings', id: actor.tenantId }, { changed: Object.keys(input), ...(input.selfFields ? { selfFields: input.selfFields } : {}) });

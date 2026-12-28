@@ -1,4 +1,4 @@
-import { canonicalJson, sha256, type PersonField } from '@galley/ast';
+import { PERSON_FIELDS, canonicalJson, sha256, type PersonField } from '@galley/ast';
 import { tidy } from '@galley/compiler';
 import { SOURCES, type Correction, type Office, type Source, type SourceFacts, type SourceRecord } from '../db/signatures.js';
 
@@ -35,6 +35,8 @@ export function personOf(r: PersonRow, offices: Office[], scimGroups: string[] =
   return { id: r.id, email: r.email, facts, country, groups: [...new Set([...scimGroups, ...list.flatMap(([, x]) => x.facts.groups ?? [])])].sort((a, b) => a.localeCompare(b)), from, left: !!r.leftAt, missing: !r.leftAt && list.some(([, x]) => x.missing) };
 }
 
+/** The database keeps facts in an order of its own, so changes are always listed in this one. */
+const ORDER = [...Object.keys(PERSON_FIELDS), 'country', 'groups'];
 const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '');
 /** Someone has left once any source says so. A mistake in the other direction would keep a signature going for a person who is gone. */
 export const hasLeft = (s: PersonRow['sources']) => Object.values(s).some((x) => x && !x.active);
@@ -58,7 +60,7 @@ export function planPeople(rows: PersonRow[], incoming: Incoming[], source: Sour
     taken.add(address);
     const old = row?.sources[source], facts: SourceFacts = { ...old?.facts };
     for (const [k, v] of Object.entries(p.facts)) { if (Array.isArray(v) ? !v.length : !v) delete (facts as Record<string, unknown>)[k]; else (facts as Record<string, unknown>)[k] = v; }
-    const active = p.active ?? old?.active ?? true, fields = [...new Set([...Object.keys(old?.facts ?? {}), ...Object.keys(facts)])].flatMap((k) => { const a = show((old?.facts as Record<string, unknown>)?.[k]), b = show((facts as Record<string, unknown>)[k]); return a === b ? [] : [{ field: k, from: a, to: b }]; });
+    const active = p.active ?? old?.active ?? true, fields = [...new Set([...Object.keys(old?.facts ?? {}), ...Object.keys(facts)])].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).flatMap((k) => { const a = show((old?.facts as Record<string, unknown>)?.[k]), b = show((facts as Record<string, unknown>)[k]); return a === b ? [] : [{ field: k, from: a, to: b }]; });
     if (row && address !== row.email) fields.unshift({ field: 'email', from: row.email, to: address });
     const record: SourceRecord = { key: p.key ?? old?.key ?? null, active, at: now, facts }, was = !!row?.leftAt, will = hasLeft({ ...row?.sources, [source]: record });
     if (!row && !active) continue; // Never had a signature here, and will not need one.
@@ -71,7 +73,7 @@ export function planPeople(rows: PersonRow[], incoming: Incoming[], source: Sour
   return out;
 }
 /** Two plans are the same when they would change the same people in the same way. */
-export const planDigest = (c: Change[]) => sha256(canonicalJson(c.map(({ next, ...x }) => ({ ...x, next: next ? { ...next, record: { ...next.record, at: '' } } : null }))));
+export const planDigest = (c: Change[]) => sha256(c.map(({ next, ...x }) => canonicalJson({ ...x, next: next ? { ...next, record: { ...next.record, at: '' } } : null })).sort().join('\n'));
 
 // ---------- Files ----------
 const COLUMNS: Record<string, string[]> = {

@@ -21,7 +21,7 @@ export const employees = pgTable('employees', {
   id: id(), tenantId: tenant(), email: text('email').notNull(), sources: jsonb('sources').$type<Partial<Record<Source, SourceRecord>>>().notNull().default({}),
   /** Kept apart from the sources, so the next sync cannot undo what a person corrected. */
   edits: jsonb('edits').$type<Partial<Record<PersonField, Correction>>>().notNull().default({}),
-  photoId: text('photo_id'), pilot: boolean('pilot').notNull().default(false), leftAt: at('left_at'),
+  photoId: text('photo_id'), /** Microsoft's permanent ID for the account, kept from the first time Outlook asks. User names can change hands; this cannot. */ outlookId: text('outlook_id'), pilot: boolean('pilot').notNull().default(false), leftAt: at('left_at'),
   /** A personal page for corrections and copying. Only the hash is stored. */
   linkHash: text('link_hash').unique(), linkExpiresAt: at('link_expires_at'), createdAt: created(), updatedAt: at('updated_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('employees_email').on(t.tenantId, t.email)]);
@@ -58,7 +58,7 @@ export const signatureResults = pgTable('signature_results', {
 
 /** What Galley knows about one person's mailbox. The signature found there before the first overwrite is kept encrypted. */
 export const signatureMailboxes = pgTable('signature_mailboxes', {
-  id: id(), tenantId: tenant(), employeeId: text('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }), connectionId: text('connection_id').notNull().references(() => connections.id),
+  id: id(), tenantId: tenant(), employeeId: text('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }), /** Which mail service, not which connection: connecting again must not lose, or replace, what was saved. */ service: text('service').notNull(),
   original: text('original'), originalAt: at('original_at'), releaseId: text('release_id').references(() => signatureReleases.id), /** Hash of what Galley sent. */ sentHash: text('sent_hash'), /** Fingerprint of what the mail service then stored, which is never the same text. */ storedPrint: text('stored_print'),
   appliedAt: at('applied_at'), restoredAt: at('restored_at'), checkedAt: at('checked_at'), drifted: boolean('drifted').notNull().default(false),
-}, (t) => [uniqueIndex('signature_mailboxes_person').on(t.employeeId, t.connectionId)]);
+}, (t) => [uniqueIndex('signature_mailboxes_person').on(t.employeeId, t.service)]);

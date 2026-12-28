@@ -1,5 +1,5 @@
 {
-  "id": "640b348b-7855-4acc-9fff-7132c53299ab",
+  "id": "0e805b19-1dfe-49b9-9379-c480bf3bfe11",
   "prevId": "c4b7f5b7-e057-43d5-8807-60a58b773710",
   "version": "7",
   "dialect": "postgresql",
@@ -3506,6 +3506,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "outlook_id": {
+          "name": "outlook_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "pilot": {
           "name": "pilot",
           "type": "boolean",
@@ -3704,8 +3710,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "connection_id": {
-          "name": "connection_id",
+        "service": {
+          "name": "service",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -3777,7 +3783,7 @@
               "nulls": "last"
             },
             {
-              "expression": "connection_id",
+              "expression": "service",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3814,19 +3820,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "signature_mailboxes_connection_id_connections_id_fk": {
-          "name": "signature_mailboxes_connection_id_connections_id_fk",
-          "tableFrom": "signature_mailboxes",
-          "tableTo": "connections",
-          "columnsFrom": [
-            "connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
           "onUpdate": "no action"
         },
         "signature_mailboxes_release_id_signature_releases_id_fk": {

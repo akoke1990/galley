@@ -5,6 +5,7 @@ CREATE TABLE "employees" (
 	"sources" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"edits" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"photo_id" text,
+	"outlook_id" text,
 	"pilot" boolean DEFAULT false NOT NULL,
 	"left_at" timestamp with time zone,
 	"link_hash" text,
@@ -30,7 +31,7 @@ CREATE TABLE "signature_mailboxes" (
 	"id" text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', '') NOT NULL,
 	"tenant_id" text NOT NULL,
 	"employee_id" text NOT NULL,
-	"connection_id" text NOT NULL,
+	"service" text NOT NULL,
 	"original" text,
 	"original_at" timestamp with time zone,
 	"release_id" text,
@@ -103,7 +104,6 @@ ALTER TABLE "employees" ADD CONSTRAINT "employees_tenant_id_tenants_id_fk" FOREI
 ALTER TABLE "people_imports" ADD CONSTRAINT "people_imports_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_employee_id_employees_id_fk" FOREIGN KEY ("employee_id") REFERENCES "public"."employees"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_connection_id_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."connections"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_mailboxes" ADD CONSTRAINT "signature_mailboxes_release_id_signature_releases_id_fk" FOREIGN KEY ("release_id") REFERENCES "public"."signature_releases"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_releases" ADD CONSTRAINT "signature_releases_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_releases" ADD CONSTRAINT "signature_releases_email_id_emails_id_fk" FOREIGN KEY ("email_id") REFERENCES "public"."emails"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -116,7 +116,7 @@ ALTER TABLE "signature_rules" ADD CONSTRAINT "signature_rules_tenant_id_tenants_
 ALTER TABLE "signature_rules" ADD CONSTRAINT "signature_rules_email_id_emails_id_fk" FOREIGN KEY ("email_id") REFERENCES "public"."emails"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "signature_settings" ADD CONSTRAINT "signature_settings_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "employees_email" ON "employees" USING btree ("tenant_id","email");--> statement-breakpoint
-CREATE UNIQUE INDEX "signature_mailboxes_person" ON "signature_mailboxes" USING btree ("employee_id","connection_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "signature_mailboxes_person" ON "signature_mailboxes" USING btree ("employee_id","service");--> statement-breakpoint
 CREATE UNIQUE INDEX "signature_releases_version" ON "signature_releases" USING btree ("email_id","content_hash","output_hash");--> statement-breakpoint
 CREATE UNIQUE INDEX "signature_results_person" ON "signature_results" USING btree ("rollout_id","employee_id");--> statement-breakpoint
 CREATE INDEX "signature_results_employee" ON "signature_results" USING btree ("employee_id");--> statement-breakpoint

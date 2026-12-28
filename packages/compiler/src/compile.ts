@@ -14,8 +14,10 @@ export function renderVariant(doc: Doc, v: Variant, opt: Base): CompiledVariant 
   const resolved = resolveVariant(doc, v);
   return { key: v.key, label: v.label, rules: v.rules, doc: resolved, html: (doc.channel === 'email' ? renderEmail(resolved, opt) : renderLanding(resolved, opt)).html };
 }
+/** The versions of a document, before drawing them: audiences for an email, sample people for a signature. */
+export const variantsOf = (doc: Doc): Variant[] => (doc.channel === 'signature' ? signatureSamples(doc).map((s) => ({ key: s.key, label: s.label, rules: s.rules, selection: {} })) : enumerateVariants(doc));
 /** Every audience version. QA, proofs and approvals all run on this list. */
-export const compileVariants = (doc: Doc, opt: Base): CompiledVariant[] => (doc.channel === 'signature' ? signatureSamples(doc).map((s) => ({ key: s.key, label: s.label, rules: s.rules, selection: {} })) : enumerateVariants(doc)).map((v) => renderVariant(doc, v, opt));
+export const compileVariants = (doc: Doc, opt: Base): CompiledVariant[] => variantsOf(doc).map((v) => renderVariant(doc, v, opt));
 
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 export interface Package { target: DialectId; html: string; subject: string; preheader: string; text: string; companions: Companion[] }

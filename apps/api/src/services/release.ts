@@ -28,7 +28,7 @@ export class ReleaseService {
     const row = await loadEmail(tx, actor, emailId), conn = await loadConnection(tx, actor.tenantId, connectionId), ctx = await loadLibrary(tx, actor, row.libraryId);
     if (!EMAIL_PROVIDERS.has(conn.provider)) throw new GalleyError('VALIDATION', `${conn.name} does not receive emails.`);
     if (conn.libraryIds.length && !conn.libraryIds.includes(row.libraryId)) throw new GalleyError('VALIDATION', `${conn.name} is not connected to this library.`);
-    if (row.channel !== 'email') throw new GalleyError('VALIDATION', 'Landing pages are exported as HTML.');
+    if (row.channel !== 'email') throw new GalleyError('VALIDATION', row.channel === 'signature' ? 'Signatures are rolled out to people, not deployed.' : 'Landing pages are exported as HTML.');
     try { return { row, conn, ctx, pkg: compileFor(row.doc, conn.provider as DialectId, renderOptions(ctx, this.d.env.API_URL), (conn.settings.fieldMap ?? {}) as FieldMap) }; }
     catch (e) { if (e instanceof CompileError) throw new GalleyError('RELEASE_BLOCKED', e.message, { reasons: [e.message] }); throw e; }
   }
@@ -71,6 +71,7 @@ export class ReleaseService {
     authorize(actor, 'email.deploy');
     const out = await this.d.db.transaction(async (tx) => {
       const row = await loadEmail(tx, actor, emailId, true), ctx = await loadLibrary(tx, actor, row.libraryId);
+      if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'Signatures are copied or rolled out for one person at a time.');
       await this.reviews.assertReleasable(tx, actor, row);
       const opt = renderOptions(ctx, this.d.env.API_URL), variants = compileVariants(row.doc, opt), v = variantKey ? variants.find((x) => x.key === variantKey) : variants.at(-1), name = row.name.replace(/[^\w.-]+/g, '-');
       if (!v) throw new GalleyError('NOT_FOUND', 'That audience version does not exist.');
