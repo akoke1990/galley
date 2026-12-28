@@ -18,6 +18,6 @@ export function stagesOf(e: EmailFull): Stage[] {
 /** The same line from the list alone. A draft's checks are not in the list, so nothing is said about them. */
 export function stagesOfBrief(e: EmailBrief, waiting?: string): Stage[] {
   const at = { draft: 0, in_review: 3, approved: 4, deployed: 5 }[e.status], all: [string, string, string][] = [['build', 'Build', ''], ['audiences', 'Audiences', '/audiences'], ['checks', 'Checks', '/checks'], ['review', 'Review', '/review'], ['release', 'Release', '/release']];
-  return all.map(([key, label, href], i) => ({ key, label, at: href, state: i < at ? 'done' as const : i > at ? 'todo' as const : e.status === 'in_review' ? 'wait' as const : 'now' as const, note: i !== at ? '' : e.status === 'in_review' ? (waiting ? `In review with ${waiting}` : 'In review now') : e.status === 'approved' ? 'Approved, ready to release' : 'Draft in progress' })).filter((s) => e.channel === 'email' || s.key !== 'audiences');
+  return all.map(([key, label, href], i) => ({ key, label, at: href, state: i < at ? 'done' as const : i > at ? 'todo' as const : e.status === 'in_review' ? 'wait' as const : 'now' as const, note: i !== at ? '' : e.status === 'in_review' ? (waiting ? `With ${waiting}` : 'In progress') : e.status === 'approved' ? 'Ready' : 'In progress' })).filter((s) => e.channel === 'email' || s.key !== 'audiences');
 }
 export const SAYS: Record<StageState, string> = { done: 'done', now: 'ready to work on', wait: 'waiting', stop: 'needs a fix', todo: 'not yet' };

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'; import { conditionText } fr
 export const useWriter = () => { const { email, lib, canEdit, doc } = useSpace(); return canEdit && !email.source_id && email.channel === 'email' && lib.config.segmentSetsEnabled && lib.segment_sets.length > 0 && doc.modules.some((m) => m.role === 'content'); };
 /** Asks for a version of the chosen sections for every audience in one Segment Set, then lays them side by side to accept or skip. */
 export function AudienceWriter({ first, onClose }: { first?: number; onClose: () => void }) {
-  const { suggest: { open } } = useSpace(); return open?.ask.kind === 'audiences' ? <Versions onClose={onClose} /> : <Request first={first} onClose={onClose} />;
+  const { suggest: { open }, hold } = useSpace(); useEffect(() => { hold(true); return () => hold(false); }, [hold]); return open?.ask.kind === 'audiences' ? <Versions onClose={onClose} /> : <Request first={first} onClose={onClose} />;
 }
 function Request({ first, onClose }: { first?: number; onClose: () => void }) {
   const { doc, lib, suggest } = useSpace(), content = doc.modules.filter((m) => m.role === 'content'), sets = lib.segment_sets, [setId, setSet] = useState(content.find((m) => m.id === first)?.dynamic?.set.id ?? content.find((m) => m.dynamic)?.dynamic?.set.id ?? sets[0]!.id), set = sets.find((s) => s.id === setId) ?? sets[0]!, [guidance, setGuidance] = useState(''), other = (id: number) => { const d = content.find((m) => m.id === id)?.dynamic; return d && d.set.id !== set.id ? d.set.name : null; };

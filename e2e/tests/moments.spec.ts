@@ -6,13 +6,15 @@ test('a refused line leaves the page, and one press at that spot writes in the a
   const p = await as('marketer'), id = await make(p, 'Fix in place'); await p.goto(`/emails/${id}`); const h = canvas(p).locator('h1'), was = await h.textContent();
   await h.dblclick(); await p.keyboard.press('ControlOrMeta+A'); await p.keyboard.type('Guaranteed returns before year end'); await p.keyboard.press('ControlOrMeta+Enter');
   const alert = p.getByRole('alert').filter({ hasText: 'Not saved: this breaks a brand rule' }); await expect(alert).toBeVisible(); await expect(h).toHaveText(was!);
-  await saved(p, () => p.getByRole('button', { name: 'Fix with long-term planning' }).click()); await expect(h).toHaveText('Long-term planning before year end'); await expect(alert).toHaveCount(0);
+  await saved(p, () => alert.getByRole('button', { name: 'Use “long-term planning”' }).click()); await expect(h).toHaveText('Long-term planning before year end'); await expect(alert).toHaveCount(0);
   await p.getByRole('button', { name: 'Undo' }).click(); await expect(h).toHaveText(was!);
 });
-test('a color outside the Brand Book fans out the ones inside it', async ({ as }) => {
+test('a color outside the Brand Book is refused at its own field, right above the colors inside it', async ({ as }) => {
   const p = await as('marketer'), id = await make(p, 'Fan'); await p.goto(`/emails/${id}`); await p.getByRole('complementary', { name: 'Sections' }).getByRole('button', { name: /^Hero with image/ }).first().click(); await p.getByRole('complementary', { name: 'Details' }).getByRole('button', { name: /Button/ }).first().click();
-  await p.getByLabel('Fill color: custom hex').fill('#FF00FF'); await p.getByRole('button', { name: 'Use', exact: true }).last().click(); const fan = p.getByRole('group', { name: 'Allowed here' }); await expect(fan.getByRole('button')).toHaveCount(3); await expect(fan).toBeInViewport();
-  await saved(p, () => fan.getByRole('button', { name: 'Fix with Coral' }).click()); await expect(fan).toHaveCount(0); expect(JSON.stringify((await (await p.request.get(`/api/v1/emails/${id}`)).json()).data.doc)).toMatch(/"background":"#FF7A59"/i);
+  await p.getByLabel('Fill color: custom hex').fill('#FF00FF'); await p.getByRole('button', { name: 'Use', exact: true }).last().click(); const field = p.getByRole('group', { name: 'Fill color', exact: true }), no = p.getByRole('alert').filter({ hasText: 'Not saved' }), coral = field.getByRole('button', { name: 'Fill color: Coral' }); await expect(no).toHaveCount(1); await expect(field.getByRole('alert')).toContainText('#FF00FF is outside the approved palette.'); await expect(no).toBeInViewport({ ratio: 1 }); await expect(field.getByRole('button', { name: /^Fill color: / })).toHaveCount(3); await expect(coral).toBeInViewport();
+  // Nothing opens over the email while the panel is in view.
+  await expect(p.getByRole('group', { name: 'Allowed here' })).toHaveCount(0); expect((await coral.boundingBox())!.y).toBeGreaterThan((await no.boundingBox())!.y);
+  await saved(p, () => coral.click()); await expect(no).toHaveCount(0); expect(JSON.stringify((await (await p.request.get(`/api/v1/emails/${id}`)).json()).data.doc)).toMatch(/"background":"#FF7A59"/i);
 });
 test('the palette reaches campaigns, sections and actions, and offers only what a role may do', async ({ as }) => {
   const p = await as('marketer'), id = await make(p, 'Palette test'); await p.goto(`/emails/${id}`); await expect(canvas(p).locator('h1')).toBeVisible(); const find = p.getByRole('combobox', { name: 'Go to a campaign, section or action' });
@@ -34,6 +36,8 @@ test('on a phone the builder switches between page, sections and edit, and opens
   const p = await as('marketer'), id = await make(p, 'Phone panels'); await p.setViewportSize({ width: 390, height: 844 }); await p.goto(`/emails/${id}`); const show = p.getByRole('group', { name: 'Show' }), side = p.getByRole('complementary', { name: 'Details' });
   await expect(side).toBeHidden(); await show.getByRole('button', { name: 'Edit' }).click(); await expect(side).toBeVisible(); await expect(p.locator('iframe[title="Campaign preview"]')).toBeHidden(); await show.getByRole('button', { name: 'Page' }).click();
   const h = canvas(p).locator('h1'); await h.dblclick(); await p.keyboard.press('ControlOrMeta+A'); await p.keyboard.type('Guaranteed returns'); await p.keyboard.press('ControlOrMeta+Enter'); await expect(side.getByRole('alert')).toContainText('Not saved'); await expect(side.getByRole('button', { name: /^Use “long-term planning”/ })).toBeVisible();
+  // On the page itself the panel is out of sight, so the choices stand at the words that were refused.
+  await show.getByRole('button', { name: 'Page' }).click(); const fan = p.getByRole('group', { name: 'Allowed here' }); await expect(fan).toBeInViewport({ ratio: 1 }); await axe(p, 'choices on a phone'); await saved(p, () => fan.getByRole('button', { name: 'Fix with long-term planning' }).click()); await expect(fan).toHaveCount(0); await expect(h).toHaveText('Long-term planning');
 });
 test('on a phone a double tap starts editing wherever the text sits on the screen', async ({ as }) => {
   const p = await as('marketer'), id = await make(p, 'Phone double tap'); await p.setViewportSize({ width: 390, height: 844 });
@@ -56,7 +60,7 @@ test('each correction is pinned to the line it corrected, whether the draft asse
 });
 test('the states a page load does not show are accessible too', async ({ as }) => {
   const p = await as('marketer'), id = await make(p, 'Axe states'); await p.goto(`/emails/${id}`); const h = canvas(p).locator('h1'); await expect(h).toBeVisible(); await p.keyboard.press('ControlOrMeta+K'); await expect(p.getByRole('listbox', { name: 'Results' }).getByRole('option').first()).toBeVisible(); await axe(p, 'palette'); await p.keyboard.press('Escape');
-  await h.dblclick(); await p.keyboard.press('ControlOrMeta+A'); await p.keyboard.type('Guaranteed returns'); await p.keyboard.press('ControlOrMeta+Enter'); await expect(p.getByRole('group', { name: 'Allowed here' })).toBeVisible(); await axe(p, 'refusal');
+  await h.dblclick(); await p.keyboard.press('ControlOrMeta+A'); await p.keyboard.type('Guaranteed returns'); await p.keyboard.press('ControlOrMeta+Enter'); await expect(p.getByRole('alert').filter({ hasText: 'Not saved' })).toBeVisible(); await axe(p, 'refusal');
   await p.goto(`/emails/${await seeded(p)}/audiences`); await p.getByRole('button', { name: 'Flip through' }).click(); await p.getByRole('radio', { name: /^High Net Worth/ }).check(); await expect(p.getByRole('heading', { name: 'parts written for High Net Worth' })).toBeVisible(); await axe(p, 'flip through'); await p.getByRole('button', { name: 'Only what differs' }).click(); await axe(p, 'only what differs');
   const all = (await (await p.request.get('/api/v1/emails?page_size=50')).json()).data as { id: string; name: string }[]; await p.goto(`/emails/${all.find((e) => e.name === 'Retirement income workshop')!.id}/review`); await expect(p.getByRole('heading', { name: 'Signed by everyone' })).toBeVisible(); await axe(p, 'signed');
 });
