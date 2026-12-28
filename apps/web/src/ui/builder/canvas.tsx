@@ -51,7 +51,7 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
   const to = sel ?? mod, want = selected ? `${selected.moduleId}:${selected.elementId ?? ''}` : '';
   useEffect(() => {
     if (!want || !to || seen.current === want) { if (!want) seen.current = ''; return; } seen.current = want;
-    const show = () => { const f = frame.current?.getBoundingClientRect(); if (!f || seen.current !== want) return; const top = f.top + to.top * k; if (top + to.height * k < 180 || top > innerHeight - (innerWidth < 1024 ? 190 : 120)) scrollBy({ top: top - 200, behavior: calm() ? 'auto' : 'smooth' }); };
+    const show = () => { const f = frame.current?.getBoundingClientRect(); if (!f || seen.current !== want) return; const top = f.top + to.top * k; if (top + to.height * k < 180 || top > Math.min(innerHeight - 120, (document.querySelector('[data-over-page]')?.getBoundingClientRect().top ?? innerHeight) - 72)) scrollBy({ top: top - 200, behavior: calm() ? 'auto' : 'smooth' }); };
     if (picked.current === want) setTimeout(show, 560); else show(); picked.current = '';
   }, [want, to, k]);
   const tab = 'absolute rounded-md px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white', bar = 'absolute z-10 flex items-center gap-0.5 rounded-xl bg-sheet p-1 shadow-lift motion-safe:animate-pop';
