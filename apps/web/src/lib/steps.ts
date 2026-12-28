@@ -1,10 +1,10 @@
-import type { EmailFull, Me } from './types';
+import { homeOf } from './doc'; import type { EmailFull, Me } from './types';
 export interface Step { label: string; href: string; detail?: string; tone: 'stop' | 'wait' | 'go' | 'plain' }
 /** The one thing that moves this campaign forward, read from its checks, its review and what this person may do. */
 export function nextStep(e: EmailFull, can: (p: Me['permissions'][number]) => boolean): Step | null {
-  const at = `/emails/${e.id}`, r = e.review, edits = can('email.edit');
+  const at = homeOf(e), sig = e.channel === 'signature', r = e.review, edits = can('email.edit');
   if (e.status === 'deployed') return null;
-  if (e.status === 'approved') return can('email.deploy') ? { label: 'Release it', href: `${at}/release`, detail: 'Every stage has signed off.', tone: 'go' } : null;
+  if (e.status === 'approved') return can(sig ? 'signature.rollout' : 'email.deploy') ? { label: sig ? 'Roll it out' : 'Release it', href: `${at}/release`, detail: 'Every stage has signed off.', tone: 'go' } : null;
   if (e.status === 'in_review') { const now = r?.stages.find((s) => !s.decision); return { label: 'See the review', href: `${at}/review`, detail: now && `Waiting for ${now.name}.`, tone: 'wait' }; }
   if (!edits) return null;
   const asked = r?.status === 'changes_requested' ? r.stages.find((s) => s.decision === 'changes_requested') : undefined;

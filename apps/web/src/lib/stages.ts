@@ -10,9 +10,10 @@ export function stagesOf(e: EmailFull): Stage[] {
   return [
     { key: 'build', label: 'Build', at: '', state: asked ? 'now' : past || fresh ? 'done' : 'now', note: asked ? 'Make the changes' : past || fresh ? `Version ${e.save_version}` : 'In progress' },
     ...(e.channel === 'email' ? [{ key: 'audiences', label: 'Audiences', at: '/audiences', state: e.variants.length > 1 || past ? 'done' as const : fresh ? 'done' as const : 'todo' as const, note: e.variants.length > 1 ? plural(e.variants.length, 'version') : 'One for everyone' }] : []),
+    ...(e.channel === 'signature' ? [{ key: 'faces', label: 'Real people', at: '/faces', state: 'done' as const, note: 'See everyone' }] : []),
     { key: 'checks', label: 'Checks', at: '/checks', state: block ? 'stop' : fresh?.passed || past ? 'done' : 'todo', note: block ? `${block} to fix` : fresh?.passed ? 'Passed' : past ? 'Passed for review' : e.qa ? 'Run again' : 'Not run yet' },
     { key: 'review', label: 'Review', at: '/review', state: asked ? 'stop' : e.status === 'in_review' ? 'wait' : e.status === 'draft' ? (fresh?.passed ? 'now' : 'todo') : 'done', note: asked ? 'Changes asked' : e.status === 'in_review' ? `With ${role(next).toLowerCase()}` : e.status === 'draft' ? (voided ? 'Ended by an edit' : fresh?.passed ? 'Ready to send' : 'Not sent') : plural(signed, 'signature') },
-    { key: 'release', label: 'Release', at: '/release', state: e.status === 'deployed' ? 'done' : e.status === 'approved' ? 'now' : 'todo', note: e.status === 'deployed' ? 'On the platform' : e.status === 'approved' ? 'Ready' : 'Locked until signed' },
+    { key: 'release', label: e.channel === 'signature' ? 'Roll out' : 'Release', at: '/release', state: e.status === 'deployed' ? 'done' : e.status === 'approved' ? 'now' : 'todo', note: e.status === 'deployed' ? 'On the platform' : e.status === 'approved' ? 'Ready' : 'Locked until signed' },
   ];
 }
 /** The same line from the list alone. A draft's checks are not in the list, so nothing is said about them. */
