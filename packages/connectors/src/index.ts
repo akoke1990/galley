@@ -1,0 +1,38 @@
+import { aem } from './assets.js';
+import { ajo, braze, eloqua, marketo, sfmc } from './email.js';
+import { ConnectorError } from './http.js';
+import type { AssetConnector, ConnectionConfig, EmailConnector, ProviderId, ReviewConnector, WorkConnector } from './types.js';
+import { asana, veeva, workfront } from './work.js';
+
+export * from './types.js';
+export { ConnectorError, clearTokenCache } from './http.js';
+export { startSandbox, sandboxConfig } from './sandbox/server.js';
+
+export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean }
+export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }
+const f = (name: string, label: string, o: Omit<FieldMeta, 'name' | 'label'> = {}): FieldMeta => ({ name, label, ...o });
+const client = [f('clientId', 'Client ID', { required: true }), f('clientSecret', 'Client secret', { required: true, secret: true })];
+export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
+  sfmc: { id: 'sfmc', label: 'Salesforce Marketing Cloud', kind: 'email', needsAuthUrl: true, credentials: client, settings: [f('accountId', 'Business unit ID'), f('categoryId', 'Content Builder folder ID')] },
+  marketo: { id: 'marketo', label: 'Adobe Marketo Engage', kind: 'email', needsAuthUrl: true, credentials: client, settings: [f('folderId', 'Program or folder ID', { required: true }), f('folderType', 'Program or Folder'), f('templateFolderId', 'Template folder ID', { required: true }), f('fromName', 'From name', { required: true }), f('fromEmail', 'From address', { required: true }), f('replyEmail', 'Reply address')] },
+  braze: { id: 'braze', label: 'Braze', kind: 'email', needsAuthUrl: false, credentials: [f('apiKey', 'REST API key', { required: true, secret: true })], settings: [f('tags', 'Existing tags')] },
+  ajo: { id: 'ajo', label: 'Adobe Journey Optimizer', kind: 'email', needsAuthUrl: true, credentials: client, settings: [f('orgId', 'IMS organization ID', { required: true }), f('sandboxName', 'Sandbox name', { required: true }), f('scope', 'OAuth scopes')] },
+  eloqua: { id: 'eloqua', label: 'Oracle Eloqua', kind: 'email', needsAuthUrl: true, credentials: [...client, f('site', 'Company name', { required: true }), f('username', 'User name', { required: true }), f('password', 'Password', { required: true, secret: true })], settings: [f('emailGroupId', 'Email group ID', { required: true }), f('emailHeaderId', 'Header ID'), f('emailFooterId', 'Footer ID'), f('encodingId', 'Encoding ID'), f('folderId', 'Folder ID'), f('dynamicContentIds', 'Dynamic content IDs by name'), f('fieldMergeIds', 'Field merge IDs by name')] },
+  veeva: { id: 'veeva', label: 'Veeva Vault PromoMats', kind: 'review', needsAuthUrl: false, credentials: [f('username', 'User name', { required: true }), f('password', 'Password', { required: true, secret: true })], settings: [f('vaultId', 'Vault ID', { required: true }), f('documentType', 'Document type'), f('lifecycle', 'Lifecycle'), f('approvedStates', 'States that count as approved')] },
+  workfront: { id: 'workfront', label: 'Adobe Workfront', kind: 'work', needsAuthUrl: true, credentials: client, settings: [f('apiVersion', 'API version'), f('scope', 'OAuth scopes')] },
+  asana: { id: 'asana', label: 'Asana', kind: 'work', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [] },
+  aem: { id: 'aem', label: 'Adobe Experience Manager Assets', kind: 'assets', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [f('rootFolder', 'Only show this folder')] },
+};
+
+function pick<T>(cfg: ConnectionConfig, kind: ProviderMeta['kind'], table: Partial<Record<ProviderId, (c: ConnectionConfig) => T>>): T {
+  const make = table[cfg.provider], meta = PROVIDERS[cfg.provider];
+  if (!make) throw new ConnectorError(cfg.provider, 0, 'CONFIG', `${meta?.label ?? cfg.provider} cannot be used as the ${kind} connection.`);
+  const absent = [...meta.credentials.filter((x) => x.required && !cfg.credentials[x.name]), ...meta.settings.filter((x) => x.required && !cfg.settings[x.name])].map((x) => x.label);
+  if (meta.needsAuthUrl && !cfg.authUrl) absent.push('Sign-in address');
+  if (absent.length) throw new ConnectorError(cfg.provider, 0, 'CONFIG', `${meta.label} is missing: ${absent.join(', ')}.`);
+  return make(cfg);
+}
+export const emailConnector = (cfg: ConnectionConfig): EmailConnector => pick(cfg, 'email', { sfmc, marketo, braze, ajo, eloqua });
+export const workConnector = (cfg: ConnectionConfig): WorkConnector => pick(cfg, 'work', { workfront, asana });
+export const reviewConnector = (cfg: ConnectionConfig): ReviewConnector => pick(cfg, 'review', { veeva });
+export const assetConnector = (cfg: ConnectionConfig): AssetConnector => pick(cfg, 'assets', { aem });

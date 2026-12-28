@@ -1,0 +1,33 @@
+import type { Package } from '@galley/compiler';
+
+export type ProviderId = 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua' | 'veeva' | 'workfront' | 'asana' | 'aem';
+export type EmailProviderId = Extract<ProviderId, 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua'>;
+export type WorkProviderId = Extract<ProviderId, 'workfront' | 'asana'>;
+export interface ConnectionConfig { provider: ProviderId; baseUrl: string; authUrl?: string; credentials: Record<string, string>; settings: Record<string, unknown> }
+export interface RequestLog { method: string; path: string; status: number }
+export interface MissingDependency { kind: string; name: string; body?: string; instructions: string }
+export interface EmailConnector {
+  provider: ProviderId;
+  /** Lists platform assets the email needs that don't exist yet, or no longer match. */
+  preflight(pkg: Package): Promise<{ missing: MissingDependency[] }>;
+  /** Creates or updates a draft asset. Never sends or schedules. */
+  deploy(input: { name: string; package: Package; externalId?: string }): Promise<{ externalId: string; url?: string; status: 'created' | 'updated'; requests: RequestLog[] }>;
+  read(externalId: string): Promise<{ name: string; html: string; subject?: string }>;
+}
+export interface WorkConnector {
+  provider: ProviderId;
+  getBrief(taskId: string): Promise<{ id: string; title: string; text: string; url?: string }>;
+  comment(taskId: string, text: string): Promise<void>;
+}
+export interface ReviewConnector {
+  provider: 'veeva';
+  submit(input: { name: string; pdf: Uint8Array }): Promise<{ externalId: string }>;
+  status(externalId: string): Promise<{ state: string; approved: boolean }>;
+}
+export interface AssetFolder { path: string; folders: { name: string; path: string }[]; images: { name: string; path: string; title: string }[]; /** Pass as `path` to read on. */ next?: string }
+/** A picture library. Read only: Galley copies approved pictures in and never writes back. */
+export interface AssetConnector {
+  provider: ProviderId;
+  browse(path: string): Promise<AssetFolder>;
+  fetch(path: string): Promise<{ name: string; title: string; body: Buffer }>;
+}

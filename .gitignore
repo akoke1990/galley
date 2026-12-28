@@ -1,0 +1,12 @@
+node_modules
+dist
+.next
+.turbo
+.env
+*.tsbuildinfo
+test-results
+playwright-report
+.artifacts
+next-env.d.ts
+e2e/results
+e2e/results.json

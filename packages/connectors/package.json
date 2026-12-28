@@ -1,0 +1,23 @@
+{
+  "name": "@galley/connectors",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "tsc -p .",
+    "test": "vitest run",
+    "sandbox": "tsx src/sandbox/main.ts"
+  },
+  "dependencies": {
+    "@galley/ast": "workspace:*",
+    "@galley/compiler": "workspace:*",
+    "fastify": "^5.12.0",
+    "@fastify/formbody": "^8.0.0",
+    "@fastify/multipart": "^10.0.0"
+  },
+  "devDependencies": {}
+}

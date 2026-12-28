@@ -1,0 +1,20 @@
+name: galley
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: galley, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run pnpm dev, which creates .env}", POSTGRES_DB: galley }
+    ports: ["127.0.0.1:${POSTGRES_PORT:-4732}:5432"]
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U galley"], interval: 2s, timeout: 3s, retries: 30 }
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:${REDIS_PORT:-4779}:6379"]
+    volumes: ["redis:/data"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 3s, retries: 30 }
+  objects:
+    image: versity/versitygw:latest
+    command: ["--access", "${S3_ACCESS_KEY:-galley}", "--secret", "${S3_SECRET_KEY:?run pnpm dev, which creates .env}", "--health", "/health", "posix", "/data"]
+    ports: ["127.0.0.1:${S3_PORT:-4770}:7070"]
+    volumes: ["objects:/data"]
+volumes: { pg: {}, redis: {}, objects: {} }

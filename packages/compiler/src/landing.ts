@@ -1,0 +1,58 @@
+import type { Doc, Element, ModuleInstance, RichBlock } from '@galley/ast';
+import { customHtml, href, mark, moduleContext, runsHtml, textColor, type Ctx, type RenderOptions } from './email.js';
+import { esc, renderText } from './text.js';
+
+function rich(content: RichBlock[], c: Ctx, color: string): string {
+  return content.map((b) => (b.type === 'list' ? `<${b.ordered ? 'ol' : 'ul'}>${b.items.map((i) => `<li>${runsHtml(i, c, color)}</li>`).join('')}</${b.ordered ? 'ol' : 'ul'}>` : b.type === 'heading' ? `<h${b.level} style="color:${color}">${runsHtml(b.runs, c, color)}</h${b.level}>` : `<p>${runsHtml(b.runs, c, color)}</p>`)).join('');
+}
+function element(el: Element, m: ModuleInstance, c: Ctx): string {
+  if (!el.visible) return '';
+  const at = mark(c, { el: `${m.id}:${el.id}` }), color = textColor(c, 'style' in el && 'color' in el.style ? el.style.color : undefined), key = `m${m.id}e${el.id}`;
+  const st = el.type !== 'custom' && 'fontSize' in el.style && el.style.fontSize ? `font-size:${el.style.fontSize}px;` : '';
+  switch (el.type) {
+    case 'text': return `<div${at} class="text" style="color:${color};text-align:${el.style.align ?? 'left'}">${rich(el.content, c, color)}</div>`;
+    case 'button': return `<p${at} style="text-align:${el.style.align ?? 'left'}"><a class="btn" href="${href(el.url, c, el.tracking, el.trackingDisabled)}"${mark(c, { untracked: el.trackingDisabled ? 1 : undefined })} style="background-color:${c.variation?.accent ?? el.style.background ?? '#1A1A1A'};color:${c.variation?.accentText ?? el.style.color ?? '#FFFFFF'};border-radius:${el.style.radius ?? 4}px;${st}">${renderText(el.label, c.dialect)}</a></p>`;
+    case 'image': { const img = `<img src="${esc(c.resolveAsset(el.src))}" alt="${el.decorative ? '' : esc(el.alt)}" width="${el.width}" height="${el.height}" loading="lazy"${mark(c, { decorative: el.decorative ? 1 : undefined, bytes: el.bytes })}>`; return `<div${at}>${el.url ? `<a href="${href(el.url, c, el.tracking)}">${img}</a>` : img}</div>`; }
+    case 'divider': return `<hr${at} style="border:0;border-top:${el.style.thickness ?? 1}px solid ${el.style.color ?? '#D9DEE5'}">`;
+    case 'table': return `<div class="scroll"${at}><table${mark(c, { table: 'data' })} style="color:${color}"><caption>${esc(el.caption)}</caption><thead><tr>${el.headers.map((x) => `<th scope="col">${esc(x)}</th>`).join('')}</tr></thead><tbody>${el.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    case 'custom': return `<div${at}>${customHtml(el, c)}</div>`;
+    case 'accordion': return `<div${at} class="accordion" style="color:${color}">${el.items.map((i) => `<details><summary>${esc(i.title)}</summary><p>${esc(i.body)}</p></details>`).join('')}</div>`;
+    case 'carousel': return `<section${at} class="carousel" aria-roledescription="carousel" aria-label="${esc(el.name ?? 'Gallery')}" style="color:${color}"><div class="track" tabindex="0">${el.slides.map((s, i) => `<figure role="group" aria-roledescription="slide" aria-label="${i + 1} of ${el.slides.length}"><img src="${esc(c.resolveAsset(s.src))}" alt="${esc(s.alt)}" width="800" height="450" loading="lazy">${s.caption ? `<figcaption>${esc(s.caption)}</figcaption>` : ''}</figure>`).join('')}</div><div class="nav"><button type="button" data-dir="-1">Previous slide</button><button type="button" data-dir="1">Next slide</button></div></section>`;
+    case 'form': return `<form${at} method="post" action="${esc(el.action)}" style="color:${color}">${el.fields.map((f) => {
+      const id = `${key}-${f.name}`, req = f.required ? ' required' : '', lab = `<label for="${esc(id)}">${esc(f.label)}${f.required ? ' (required)' : ''}</label>`;
+      if (f.type === 'checkbox') return `<div class="check"><input type="checkbox" id="${esc(id)}" name="${esc(f.name)}"${req}>${lab}</div>`;
+      if (f.type === 'select') return `<div>${lab}<select id="${esc(id)}" name="${esc(f.name)}"${req}><option value="">Choose one</option>${(f.options ?? []).map((o) => `<option>${esc(o)}</option>`).join('')}</select></div>`;
+      return `<div>${lab}<input type="${f.type}" id="${esc(id)}" name="${esc(f.name)}"${f.type === 'email' ? ' autocomplete="email"' : ''}${req}></div>`;
+    }).join('')}${el.consent ? `<p class="consent">${esc(el.consent)}</p>` : ''}<button type="submit" style="background-color:${el.style.background ?? '#1A1A1A'};color:#FFFFFF">${esc(el.submitLabel)}</button></form>`;
+  }
+}
+const CSS = (o: RenderOptions) => `*{box-sizing:border-box}body{margin:0;font:17px/1.6 ${o.brand.fonts.body};background:#fff;color:#1a1a1a}h1,h2,h3{font-family:${o.brand.fonts.heading};line-height:1.2;margin:0 0 .5em;text-wrap:balance}h1{font-size:clamp(2rem,5vw,3.25rem)}h2{font-size:clamp(1.5rem,3.5vw,2.1rem)}p,ul,ol{margin:0 0 1em}img{max-width:100%;height:auto;display:block}.in{max-width:1080px;margin:0 auto;padding:56px 24px}.row{display:grid;gap:32px;align-items:center}.btn,form button{display:inline-block;padding:14px 26px;font:inherit;font-weight:700;text-decoration:none;border:0;border-radius:4px;cursor:pointer}a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,.track:focus-visible{outline:3px solid #2F6FEB;outline-offset:2px}details{border-bottom:1px solid #d9dee5;padding:14px 0}summary{font-weight:700;cursor:pointer}details p{margin:.75em 0 0}.track{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory}.track figure{flex:0 0 min(100%,640px);margin:0;scroll-snap-align:start}figcaption{padding-top:8px}.nav{display:flex;gap:8px;margin-top:12px}.nav button{font:inherit;padding:8px 14px;border:1px solid currentColor;background:none;color:inherit;border-radius:4px}form{display:grid;gap:16px;max-width:460px}label{font-weight:600}input:not([type=checkbox]),select{width:100%;padding:12px;font:inherit;color:#1a1a1a;background:#fff;border:1px solid #6b7683;border-radius:4px}.check{display:flex;gap:10px;align-items:center}.consent{font-size:14px;margin:0}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}caption{text-align:left;font-weight:700;padding-bottom:8px}th,td{text-align:left;padding:10px;border-bottom:1px solid #d9dee5}@media(max-width:719px){.row{grid-template-columns:1fr!important}}@media(prefers-reduced-motion:no-preference){.track{scroll-behavior:smooth}}`;
+const JS = `document.querySelectorAll('.carousel').forEach(function(c){var t=c.querySelector('.track');c.querySelectorAll('[data-dir]').forEach(function(b){b.addEventListener('click',function(){t.scrollBy({left:Number(b.dataset.dir)*t.clientWidth})})})})`;
+
+/** Semantic, responsive page from the same modules and rules as email. */
+export function renderLanding(doc: Doc, opt: RenderOptions): { html: string } {
+  const base = { ...opt, doc };
+  const section = (m: ModuleInstance) => {
+    const c = moduleContext(m, base), tag = m.role === 'header' ? 'header' : m.role === 'footer' ? 'footer' : 'section';
+    return `<${tag}${mark(c, { mod: m.id })} style="background-color:${c.bg};color:${textColor(c)}"><div class="in">${m.rows.map((r) => `<div class="row" style="grid-template-columns:${r.columns.map((x) => `minmax(0,${x.width}fr)`).join(' ')}">${r.columns.map((x) => `<div>${x.elements.map((e) => element(e, m, c)).join('')}</div>`).join('')}</div>`).join('')}</div></${tag}>`;
+  };
+  const by = (role: ModuleInstance['role']) => doc.modules.filter((m) => m.role === role).map(section).join('\n');
+  const js = doc.modules.some((m) => m.rows.some((r) => r.columns.some((c) => c.elements.some((e) => e.type === 'carousel'))));
+  return { html: `<!DOCTYPE html>
+<html lang="${esc(doc.lang)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(doc.settings.title || doc.settings.subject)}</title>
+${doc.settings.preheader ? `<meta name="description" content="${esc(doc.settings.preheader)}">\n` : ''}<style>${CSS(opt)}</style>
+</head>
+<body>
+${by('header')}
+<main>
+${by('content')}
+</main>
+${by('footer')}
+${js ? `<script>${JS}</script>\n` : ''}</body>
+</html>
+` };
+}

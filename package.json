@@ -1,0 +1,35 @@
+{
+  "name": "galley",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "pnpm build && node scripts/dev.mjs --prod",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "eslint .",
+    "test": "turbo run test --concurrency=4",
+    "e2e": "pnpm --filter @galley/web build && pnpm --filter @galley/e2e e2e",
+    "verify": "node scripts/verify.mjs",
+    "check:live": "node scripts/live-check.mjs",
+    "db:reset": "node scripts/reset.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "tsx": "^4.23.16",
+    "turbo": "^2.11.17",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

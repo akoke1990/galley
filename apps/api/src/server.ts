@@ -1,0 +1,51 @@
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import formbody from '@fastify/formbody';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import Fastify, { type FastifyRequest } from 'fastify';
+import { hasZodFastifySchemaValidationErrors, jsonSchemaTransform, serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
+import { GalleyError, type Actor } from '@galley/governance';
+import { rateKey, resolveActor } from './auth.js';
+import type { Deps } from './deps.js';
+import { adminRoutes } from './routes/admin.js';
+import { emailRoutes } from './routes/emails.js';
+import { oauthRoutes } from './routes/oauth.js';
+import { peopleRoutes } from './routes/people.js';
+import { AssetService, MAX_IMAGE } from './services/assets.js';
+import { DocumentService } from './services/documents.js';
+import { ReleaseService } from './services/release.js';
+import { RenderService } from './services/renders.js';
+import { ReviewService } from './services/reviews.js';
+
+export interface Services { d: Deps; actor(req: FastifyRequest): Promise<Actor>; docs: DocumentService; reviews: ReviewService; release: ReleaseService; assets: AssetService; renders: RenderService }
+export function services(d: Deps): Services { const reviews = new ReviewService(d); return { d, actor: (r) => resolveActor(d, r), docs: new DocumentService(d), reviews, release: new ReleaseService(d, reviews), assets: new AssetService(d), renders: new RenderService(d) }; }
+const make = (level: string) => Fastify({ logger: level === 'silent' ? false : { level, redact: ['req.headers.authorization', 'req.headers.cookie'] }, bodyLimit: 2 * 1024 * 1024 }).withTypeProvider<ZodTypeProvider>();
+export type App = ReturnType<typeof make>;
+
+export async function buildServer(d: Deps): Promise<{ app: App; s: Services }> {
+  const app = make(d.env.LOG_LEVEL), s = services(d);
+  app.setValidatorCompiler(validatorCompiler); app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler((e: Error & { statusCode?: number; code?: string }, req, reply) => {
+    if (e instanceof GalleyError) return reply.code(e.status).send({ error: { code: e.code, message: e.message, details: e.details ?? null } });
+    if (hasZodFastifySchemaValidationErrors(e)) return reply.code(422).send({ error: { code: 'VALIDATION', message: 'Some fields are not valid.', details: e.validation.map((v) => ({ path: v.instancePath, message: v.message })) } });
+    if (e.statusCode === 429) return reply.code(429).send({ error: { code: 'RATE_LIMITED', message: 'Too many requests. Wait a moment and try again.', details: null } });
+    if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode === 400 ? 422 : e.statusCode).send({ error: { code: 'VALIDATION', message: e.code === 'FST_REQ_FILE_TOO_LARGE' ? 'The file is too large.' : 'The request could not be read.', details: null } });
+    req.log.error(e);
+    return reply.code(500).send({ error: { code: 'INTERNAL', message: 'Something went wrong on our side. Try again.', details: null } });
+  });
+  app.setNotFoundHandler((_q, reply) => reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'There is nothing at this address.', details: null } }));
+  await app.register(cookie); await app.register(formbody);
+  await app.register(multipart, { limits: { fileSize: Math.max(MAX_IMAGE, 10 * 1024 * 1024), files: 5 } });
+  // Cookies are never accepted cross-origin. Figma plugins send origin "null" and use bearer tokens.
+  await app.register(cors, { origin: [new URL(d.env.WEB_URL).origin, 'null'], credentials: false, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
+  // The web app and the MCP server call from one address each, so signed-in traffic is counted per person or token instead.
+  await app.register(rateLimit, { global: true, max: (_r, key) => (key.startsWith('who:') ? 1200 : 3000), timeWindow: '1 minute', enableDraftSpec: true, keyGenerator: (r) => rateKey(d, r) });
+  await app.register(swagger, { openapi: { openapi: '3.1.0', info: { title: 'Galley API', version: '1.0.0', description: 'Governed creation for email and landing pages. Connections create drafts only: review, approval and deployment need a signed-in person.' }, servers: [{ url: d.env.API_URL }], components: { securitySchemes: { oauth: { type: 'http', scheme: 'bearer' } } }, security: [{ oauth: [] }] }, transform: jsonSchemaTransform });
+  await app.register(swaggerUi, { routePrefix: '/docs' });
+  app.get('/health', { schema: { tags: ['Status'], summary: 'Health check' } }, async () => { await d.db.execute('select 1'); return { ok: true }; });
+  oauthRoutes(app, d); emailRoutes(app, s); adminRoutes(app, s); peopleRoutes(app, s);
+  return { app, s };
+}

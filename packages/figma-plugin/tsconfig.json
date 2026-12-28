@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["node", "@figma/plugin-typings"] },
+  "include": ["src", "test"],
+  "exclude": ["src/ui.ts", "src/api.ts"]
+}

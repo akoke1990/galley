@@ -1,0 +1,13 @@
+import { closeRenderer } from '@galley/renderer';
+import { connect } from './db/index.js';
+import { env } from './env.js';
+import { buildServer } from './server.js';
+import { s3Storage } from './storage.js';
+import { openQueue, startWorker } from './worker.js';
+const e = env(), { db, pool } = connect(e.DATABASE_URL), storage = s3Storage(e), q = openQueue(e);
+await storage.init();
+const { app, s } = await buildServer({ db, env: e, storage, queue: q.queue });
+const stopWorker = startWorker(e, s.renders, (m) => app.log.error(m));
+await app.listen({ port: e.API_PORT, host: '127.0.0.1' });
+let stopping = false;
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { if (stopping) return; stopping = true; void (async () => { await app.close(); await stopWorker(); await q.close(); await closeRenderer(); await pool.end(); process.exit(0); })(); });

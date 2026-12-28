@@ -1,0 +1,3 @@
+'use client';
+import { useData } from '@/lib/api'; import type { Render } from '@/lib/types'; import { Loading, Slug, ToastHost } from '@/ui/kit'; import { Shots } from '@/ui/renders';
+export function Shared({ token }: { token: string }) { const { data, error } = useData<Render>(`/share/${encodeURIComponent(token)}`); return <ToastHost><main className="mx-auto max-w-6xl space-y-4 p-8">{data ? <><h1>{data.name}</h1><Slug parts={['Shared proof']} hash={data.content_hash ?? undefined} />{data.kind === 'pdf' ? data.file_url && <a className="font-semibold text-act underline" href={data.file_url}>Open stacked PDF</a> : <Shots r={data} publicView />}</> : <Loading error={error} />}</main></ToastHost>; }

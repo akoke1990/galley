@@ -1,0 +1,25 @@
+{
+  "name": "@galley/compiler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@galley/ast": "workspace:*",
+    "fflate": "^0.8.2"
+  },
+  "devDependencies": {
+    "@galley/governance": "workspace:*",
+    "cheerio": "^1.0.0",
+    "liquidjs": "^10.0.0",
+    "handlebars": "^4.7.8",
+    "velocityjs": "^2.0.6"
+  }
+}

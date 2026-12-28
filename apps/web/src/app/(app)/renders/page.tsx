@@ -1,0 +1,6 @@
+'use client';
+import { useState } from 'react'; import { useData } from '@/lib/api'; import type { EmailBrief } from '@/lib/types'; import { Field, Panel, Select } from '@/ui/kit'; import { RenderForm, Shots, useRender } from '@/ui/renders'; import { Page } from '@/ui/shell';
+export default function Lab() {
+  const [src, setSrc] = useState('html'), [html, setHtml] = useState(''), [id, setId] = useState<string | null>(null), r = useRender(id).data, emails = useData<EmailBrief[]>('/v1/emails?page_size=100&channel=email').data ?? [];
+  return <Page title="Render lab" lead="See how HTML holds up in different email clients, light and dark. Works with any HTML, not only campaigns made here."><Panel><div className="space-y-4"><Select label="Test" value={src} onChange={setSrc} options={[{ value: 'html', label: 'HTML I paste' }, ...emails.map((e) => ({ value: e.id, label: e.name }))]} />{src === 'html' && <Field label="HTML">{(a) => <textarea {...a} rows={8} className="field font-mono text-sm" value={html} onChange={(e) => setHtml(e.target.value)} />}</Field>}<RenderForm key={src} {...(src === 'html' ? { html } : { emailId: src })} onStarted={(x) => setId(x.id)} /></div></Panel>{r && <Panel title="Screenshots"><Shots r={r} /></Panel>}</Page>;
+}

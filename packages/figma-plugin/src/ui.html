@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:12px/1.5 Inter,system-ui,sans-serif;color:var(--figma-color-text,#1e1e1e);background:var(--figma-color-bg,#fff)}
+main{padding:16px;display:grid;gap:16px}
+h1{font-size:14px;margin:0}h2{font-size:12px;margin:0 0 8px}
+p{margin:0}.muted{color:var(--figma-color-text-secondary,#5c5c5c)}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:32px;padding:6px 12px;border-radius:6px;border:1px solid var(--figma-color-border-strong,#767676);background:transparent;cursor:pointer}
+button.primary{border-color:transparent;background:var(--figma-color-bg-brand,#0b6bcb);color:var(--figma-color-text-onbrand,#fff);font-weight:600}
+button.link{border:0;padding:0;min-height:0;text-align:left;text-decoration:underline}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--figma-color-border-selected,#0b6bcb);outline-offset:2px}
+input,select,textarea{width:100%;min-height:32px;padding:6px 8px;border-radius:6px;border:1px solid var(--figma-color-border-strong,#767676);background:var(--figma-color-bg,#fff)}
+label{display:grid;gap:4px}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.module{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start}.module input{width:16px;min-height:16px;margin:2px 0 0}
+.issue{padding:8px 10px;border-radius:6px;background:var(--figma-color-bg-secondary,#f5f5f5);display:grid;gap:4px}
+.code{font-size:24px;font-weight:700;letter-spacing:3px;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.between{justify-content:space-between}
+.error{border:1px solid var(--figma-color-border-danger,#c4270f);padding:8px 10px;border-radius:6px}
+section{display:grid;gap:8px}
+.list{max-height:220px;overflow:auto}
+</style>
+</head>
+<body><main id="app"></main><div id="live" role="status" aria-live="polite" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></div>
+<!-- script -->
+</body>
+</html>

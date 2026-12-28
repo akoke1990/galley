@@ -1,0 +1,117 @@
+# Parity matrix
+
+Source: Stensul's public developer documentation, platform page and REST reference, read on 2026-12-27. This file describes behavior in our own words. Galley shares no code, branding or tool names with Stensul and is not affiliated with it.
+
+Status: **Built** has code and an automated test. **Sandbox** is built and tested against a local server that imitates the vendor's documented API, not a real account. **Not built** is out of scope for this version.
+
+## MCP tools (22 of 22)
+
+| Reference tool | Galley tool | Scope | Test |
+|---|---|---|---|
+| `stensul-check-auth` | `galley_check_auth` | none | `apps/mcp/test` |
+| `stensul-get-auth-url` | `galley_get_auth_url` | none | `apps/mcp/test` |
+| `stensul-health` | `galley_health` | none | `apps/mcp/test` |
+| `stensul-get-libraries` | `galley_get_libraries` | libraries:read | `apps/mcp/test` |
+| `stensul-list-emails` | `galley_list_emails` | emails:read | `apps/mcp/test` |
+| `stensul-read-email` | `galley_read_email` | emails:read | `apps/mcp/test` |
+| `stensul-build-email` | `galley_build_email` | emails:write | `apps/mcp/test` |
+| `stensul-create-email` | `galley_create_email` | emails:write | `apps/mcp/test` |
+| `stensul-copy-email` | `galley_copy_email` | emails:write | `apps/mcp/test` |
+| `stensul-update-email-content` | `galley_update_email_content` | emails:write | `apps/mcp/test` |
+| `stensul-update-email-settings` | `galley_update_email_settings` | emails:write | `apps/mcp/test` |
+| `stensul-add-email-module` | `galley_add_email_module` | emails:write | `apps/mcp/test` |
+| `stensul-delete-email-module` | `galley_delete_email_module` | emails:write | `apps/mcp/test` |
+| `stensul-apply-email-variation` | `galley_apply_email_variation` | emails:write | `apps/mcp/test` |
+| `stensul-list-gallery-images` | `galley_list_gallery_images` | dam:read | `apps/mcp/test` |
+| `stensul-upload-images` | `galley_upload_images` | images:write | `apps/mcp/test` |
+| `stensul-image-upload-session` | `galley_image_upload_session` | images:write | `apps/mcp/test` |
+| `stensul-preview-email` | `galley_preview_email` | emails:read, plus renders:write | `apps/mcp/test` |
+| `stensul-run-quality-check` | `galley_run_quality_check` | emails:read | `apps/mcp/test` |
+| `stensul-list-segment-sets` | `galley_list_segment_sets` | dynamic-content:read | `apps/mcp/test` |
+| `stensul-apply-segment-set` | `galley_apply_segment_set` | dynamic-content:write | `apps/mcp/test` |
+| `stensul-update-segment-content` | `galley_update_segment_content` | dynamic-content:write | `apps/mcp/test` |
+
+Galley adds five tools: `galley_render_test` and `galley_get_render` (client captures), `galley_localize_email` and `galley_check_translation` (linked translations and drift), and `galley_get_brief` (Workfront and Asana). That makes 27.
+
+Parameters left out of the reference tools: `callback_url`, `project_id` (a free-text `project` instead), `type` on create and copy, `include`, `has_modules_locked`, `target: studio`, `libraryId` on applying a Segment Set, and sorting by date for galleries and libraries.
+
+Behaviors carried over: content addressed by position when building and by module plus element id when editing; `save_version` on writes with 409 on conflict; partial application with declined items; numbered questions and a list token when a module name is ambiguous; confirmation before a deletion removes more than was asked; no tool to send, schedule, approve or deploy.
+
+## REST resources
+
+The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`, with an OpenAPI 3.1 document at `/docs/json`.
+
+| Reference resource | Galley | Test |
+|---|---|---|
+| `GET /me` | `GET /v1/me` | `people.test.ts` |
+| `GET /libraries`, `GET /libraries/{id}` | `GET /v1/libraries`, `GET /v1/libraries/{id}` | `slice.test.ts`, `people.test.ts` |
+| `GET /libraries/{id}/modules/{key}` | Included in `GET /v1/libraries/{id}` | `people.test.ts` |
+| `POST /modules`, `PUT /modules/{id}` | `POST /v1/modules` saves the next draft, `POST /v1/modules/{key}/publish` releases it | `people.test.ts` |
+| `GET /emails`, `POST /emails`, `GET /emails/{id}`, `PATCH /emails/{id}` | Same paths under `/v1` | `slice.test.ts` |
+| `PATCH /emails/{id}/content`, `POST /emails/{id}/modules` | `PATCH /v1/emails/{id}/content` with a list of operations, including `add_module` | `slice.test.ts` |
+| `POST /emails/{id}/copies` | `POST /v1/emails` with `copy_of` | `builder.spec.ts` |
+| `GET /emails/{id}/layout` | `doc` in `GET /v1/emails/{id}` | `slice.test.ts` |
+| `GET /emails/{id}/render/html` | `GET /v1/emails/{id}/html` | `builder.spec.ts` |
+| `GET /emails/{id}/render/png`, `/render/pdf` | `POST /v1/renders`, then `GET /v1/renders/{id}` | `live-check.mjs`, `lifecycle.spec.ts` |
+| `GET /proofs/{id}` | `GET /v1/renders/{id}`, shared at `GET /share/{token}` | `live-check.mjs` |
+| `POST /images` | `POST /v1/images`, `/from-urls`, `/sessions` | `fixes.test.ts`, `apps/mcp/test/agent.test.ts` |
+| `GET /reviewers` | Approval stages are roles, set per library. `GET /v1/users` lists people | `people.test.ts` |
+| `GET /settings`, `GET /capabilities` | Per library, in `GET /v1/libraries/{id}` | `slice.test.ts` |
+| Element-level HTML renders (`/render/elements`, `/isolated`) | | Not built |
+| SCIM `Users`, `Groups`, `Bulk`, `Schemas` | | Not built |
+
+## The three 403 classes
+
+| Reference case | Galley code | Test |
+|---|---|---|
+| Role lacks the permission, or the connection lacks a scope | `PERMISSION_DENIED`, `INSUFFICIENT_SCOPE` | `policy.test.ts`, `apps/mcp/test/access.test.ts` |
+| Content breaks a guardrail | `GUARDRAIL_VIOLATION`, with the rule and allowed values | `policy.test.ts`, `lifecycle.spec.ts` b2 |
+| Content is locked | `LOCKED_CONTENT` | `policy.test.ts`, `people.test.ts`, `lifecycle.spec.ts` b2 |
+
+## Guardrails
+
+| Rule | Where | Test |
+|---|---|---|
+| Locked elements, fixed headers and footers | `policy.ts`, `ops.ts` | `policy.test.ts` |
+| Palette per element and per brand | `policy.ts` | `policy.test.ts` |
+| Minimum and maximum characters | `policy.ts` | `policy.test.ts` |
+| Font sizes, hideable elements, required alt text | `policy.ts` | `policy.test.ts` |
+| Link domains and https | `policy.ts` | `policy.test.ts` |
+| Tracking parameters: defined, required, accepted values | `policy.ts` | `policy.test.ts` |
+| Custom elements: variable values only | `policy.ts` | `policy.test.ts` |
+| Prohibited terms (hard), brand voice (advisory) | `voice.ts` | `policy.test.ts` |
+| Spacing scale and approved logos, on modules | `routes/admin.ts` | `people.test.ts` |
+| Mandatory and optional module updates | `ops.ts` | `qa.test.ts` |
+
+## Platform
+
+| Capability | Galley | Status | Test |
+|---|---|---|---|
+| Libraries by brand, region or unit, with scoped access | `apps/api` | Built | `slice.test.ts`, `people.test.ts` |
+| Brand Book: palette, fonts, spacing, logos, disclaimers, terms, voice | `apps/web` admin | Built | `lifecycle.spec.ts` a, `builder.spec.ts` |
+| Module builder with field-level rules, drafts and publishing | `apps/web` admin | Built | `lifecycle.spec.ts` a |
+| Drag-and-drop builder, undo, snapshots, live preview | `apps/web` editor | Built | `builder.spec.ts` |
+| Campaign lifecycle from brief to deployment | whole stack | Built | `lifecycle.spec.ts` |
+| Landing pages with accordion, carousel and form | `compiler/landing.ts` | Built | `compiler.test.ts`, `builder.spec.ts` |
+| Brief to draft from Markdown, text, PDF or DOCX | `packages/ai` | Built | `ai.test.ts`, `lifecycle.spec.ts` b1 |
+| Bring your own model: OpenAI, Anthropic, Google, compatible endpoints | `packages/ai` | Built. Live providers need your keys and were not called in testing. Data retention is set by your contract with the provider: no header turns it off for all of them (OpenAI requests set `store: false`) | `ai.test.ts` |
+| Segment Sets with ordered rules and a fallback, on a section or the whole email | `ops.ts`, `variants.ts` | Built | `policy.test.ts`, `people.test.ts`, `builder.spec.ts` |
+| QA on every audience version | `qa.ts` | Built | `qa.test.ts` |
+| Accessibility checks against WCAG 2.1 AA | `qa.ts` | Built. A pass is not a certification | `qa.test.ts`, `lifecycle.spec.ts` c |
+| Linked localization with drift tracking | `apps/api` | Built | `apps/mcp/test/agent.test.ts` |
+| Render previews across clients | `packages/renderer` | Built as a simulation in Chromium, not real clients | `render.test.ts`, `apply.test.ts` |
+| Render testing API | `POST /v1/renders` | Built | `live-check.mjs` |
+| Stacked PDF of every version | `packages/renderer` | Built | `render.test.ts`, `lifecycle.spec.ts` d |
+| Comments, approval stages, due dates | `apps/api`, `apps/web` | Built | `slice.test.ts`, `lifecycle.spec.ts` e |
+| Hash-linked audit log, JSON and CSV export | `apps/api` | Built. Someone with direct database admin rights could rewrite both the log and its saved head, so export or anchor the head hash elsewhere for regulated use | `audit.test.ts`, `lifecycle.spec.ts` f |
+| Figma plugin, two-way | `packages/figma-plugin` | Built, not run inside Figma | `plugin.test.ts`, `people.test.ts` |
+| Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua | `packages/connectors` | Sandbox | `connectors.test.ts`, `lifecycle.spec.ts` f |
+| Workfront, Asana, Veeva Vault | `packages/connectors` | Sandbox | `connectors.test.ts`, `people.test.ts` |
+| Adobe Experience Manager Assets: browse and copy in | `connectors/assets.ts` | Sandbox | `connectors.test.ts`, `builder.spec.ts` |
+| ZIP, HTML, EML export | `compiler/export.ts` | Built | `compiler.test.ts` |
+| SCIM provisioning, IP allowlist, single sign-on | | Not built | |
+| Pardot, Campaign Classic, Iterable, Zeta, Responsys and others | | Not built. They would implement `EmailConnector` | |
+| Jira | | Not built. It would implement `WorkConnector` | |
+| Bynder, WebDAM | | Not built. They would implement `AssetConnector` | |
+| Movable Ink, GenStudio, RSS | | Not built | |
+| Real device and client renders | | Not built. Needs a vendor such as Litmus or Email on Acid | |

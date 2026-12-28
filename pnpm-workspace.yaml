@@ -1,0 +1,10 @@
+packages:
+  - e2e
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+  sharp: true
+  msgpackr-extract: false
+  protobufjs: false
+  "@google/genai": false
