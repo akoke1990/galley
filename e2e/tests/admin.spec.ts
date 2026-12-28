@@ -1,16 +1,16 @@
-import { AxeBuilder } from '@axe-core/playwright'; import type { Page } from '@playwright/test'; import { WEB } from '../env.js'; import { expect, test } from './kit.js';
+import { AxeBuilder } from '@axe-core/playwright'; import type { Page } from '@playwright/test'; import { WEB } from '../env.js'; import { choose, expect, test } from './kit.js';
 const clean = async (p: Page) => { await p.waitForTimeout(500); const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze(); expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]!.target}`)).toEqual([]); expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0); };
 test.describe.configure({ mode: 'serial' });
 test('someone new signs in with a work account and gets the role of their company group', async ({ browser, as }) => {
   const c = await browser.newContext({ baseURL: WEB }), p = await c.newPage(); await p.goto('/login'); await p.getByLabel('Email').fill('new.marketer@acme.example');
   const go = p.getByRole('button', { name: 'Continue with your work account' }); await expect(go).toBeVisible(); await clean(p); await go.click(); await p.getByRole('button', { name: /Noor Haddad/ }).click(); await p.waitForURL((u) => u.origin === WEB && u.pathname === '/'); await expect(p.getByRole('heading', { level: 1 })).toBeVisible(); await c.close();
   const a = await as('admin'); await a.goto('/admin/people'); const row = a.getByRole('row', { name: /Noor Haddad/ }); await expect(row).toContainText('Marketer'); await expect(row).toContainText('From the directory'); await expect(row).toContainText('Work account'); await clean(a);
-  await row.getByRole('button', { name: 'Edit Noor Haddad' }).click(); await a.getByLabel('Role', { exact: true }).selectOption('viewer'); await a.getByRole('button', { name: 'Save', exact: true }).click(); await expect(row).not.toContainText('From the directory');
+  await row.getByRole('button', { name: 'Edit Noor Haddad' }).click(); await choose(a.getByLabel('Role', { exact: true }), 'Viewer'); await a.getByRole('button', { name: 'Save', exact: true }).click(); await expect(row).not.toContainText('From the directory');
   await row.getByRole('button', { name: 'Edit Noor Haddad' }).click(); await a.getByRole('button', { name: 'Let the directory set the role' }).click(); await expect(row).toContainText('From the directory');
 });
 test('work accounts can be required, and a super admin still has a way in', async ({ browser, as }) => {
-  const a = await as('admin'); await a.goto('/admin/sign-in'); a.on('dialog', (d) => void d.accept()); await clean(a); await a.getByRole('button', { name: 'Test the address' }).click(); await expect(a.getByText(/sign-in service answers/)).toBeVisible();
-  await a.getByRole('button', { name: 'Require work accounts' }).click(); await expect(a.getByRole('button', { name: 'Stop requiring it' })).toBeVisible();
+  const a = await as('admin'); await a.goto('/admin/sign-in'); await clean(a); await a.getByRole('button', { name: 'Test the address' }).click(); await expect(a.getByText(/sign-in service answers/)).toBeVisible();
+  await a.getByRole('button', { name: 'Require work accounts' }).click(); await clean(a); await a.getByRole('alertdialog').getByRole('button', { name: 'Require them' }).click(); await expect(a.getByRole('button', { name: 'Stop requiring it' })).toBeVisible();
   const c = await browser.newContext({ baseURL: WEB }), p = await c.newPage();
   try {
     await p.goto('/login'); await p.getByLabel('Email').fill('viewer@acme.example'); await expect(p.getByText('Your company signs in with work accounts.')).toBeVisible(); await expect(p.getByLabel('Password')).toHaveCount(0); await clean(p);
@@ -26,9 +26,9 @@ test('saving one part of the sign-in settings keeps unsaved work in another', as
 });
 test('a sign-in that fails says why', async ({ page }) => { await page.goto('/login?sso_error=no_account'); await expect(page.getByRole('alert').filter({ hasText: 'You do not have a Galley account yet' })).toBeVisible(); await clean(page); });
 test('a directory token is shown once, works, and stops when revoked', async ({ as }) => {
-  const a = await as('admin'); await a.goto('/admin/sign-in'); a.on('dialog', (d) => void d.accept()); await a.getByLabel('Token name').fill('Browser test'); await a.getByRole('button', { name: 'Create token' }).click();
+  const a = await as('admin'); await a.goto('/admin/sign-in'); await a.getByLabel('Token name').fill('Browser test'); await a.getByRole('button', { name: 'Create token' }).click();
   const box = a.getByRole('dialog', { name: 'Copy your token now' }), token = await box.locator('code').innerText(), url = (await a.getByText(/\/scim\/v2$/).innerText()).trim(), ask = () => a.request.get(`${url}/Users`, { headers: { authorization: `Bearer ${token}` } }); await clean(a); expect((await ask()).status()).toBe(200);
-  await a.getByRole('button', { name: 'I have copied it' }).click(); await expect(a.getByText(token)).toHaveCount(0); await a.getByRole('button', { name: 'Revoke Browser test' }).click(); await expect(a.getByRole('button', { name: 'Revoke Browser test' })).toHaveCount(0); expect((await ask()).status()).toBe(401);
+  await a.getByRole('button', { name: 'I have copied it' }).click(); await expect(a.getByText(token)).toHaveCount(0); await a.getByRole('button', { name: 'Revoke Browser test' }).click(); await a.getByRole('alertdialog').getByRole('button', { name: 'Revoke it' }).click(); await expect(a.getByRole('button', { name: 'Revoke Browser test' })).toHaveCount(0); expect((await ask()).status()).toBe(401);
 });
 test('guidelines become rules only after an admin picks and saves them', async ({ as }) => {
   const p = await as('brand'); await p.goto('/admin/brand'); await p.getByRole('button', { name: 'Read guidelines' }).click();

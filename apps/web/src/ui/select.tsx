@@ -1,0 +1,15 @@
+'use client';
+import { Select as S } from '@base-ui/react/select'; import type { ReactNode } from 'react'; import { Icon, type IconName } from './icons'; import { Field } from './kit';
+export interface Option { value: string; label: string }
+/** Past this many choices the list gets a box to type in. */
+const LONG = 10;
+/** One choice from a list, without a visible label. It works inside a dialog, by typing, and with the arrow keys. */
+export function Picker({ label, value, onChange, options, disabled, className = '', small, icon, ...field }: { /** Its name for a screen reader. Leave out inside a Field, which names it. */ label?: string; value: string; onChange: (v: string) => void; options: Option[]; disabled?: boolean; className?: string; small?: boolean; icon?: IconName; id?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }) {
+  const long = options.length > LONG;
+  const list = <S.Root items={options} value={value} disabled={disabled} onValueChange={(v) => { if (v !== null && v !== value) onChange(v); }}><S.Trigger {...field} aria-label={label} className={`field flex items-center gap-2 text-left ${small ? '!min-h-8 !px-2.5 !py-1 text-sm' : ''} ${className}`}>{icon && <Icon n={icon} size={15} className="text-act" />}<S.Value className="min-w-0 flex-1 truncate" /><S.Icon className="-mr-1 text-soft"><Icon n="chevron" size={15} /></S.Icon></S.Trigger>
+    <S.Portal><S.Positioner sideOffset={5} collisionPadding={8} alignItemWithTrigger={false} className="z-50 outline-none"><S.Popup data-layer className="flex max-h-[min(24rem,var(--available-height))] max-w-[min(26rem,var(--available-width))] min-w-(--anchor-width) flex-col overflow-hidden rounded-xl bg-sheet shadow-lift outline-none motion-safe:animate-pop">
+      {long && <div className="flex items-center gap-2 border-b border-line px-3"><Icon n="search" size={15} className="text-soft" /><S.Input aria-label="Find in the list" placeholder="Find" className="min-w-0 flex-1 bg-transparent py-2.5 outline-none placeholder:text-soft" /></div>}{long && <S.Empty><p className="px-3 py-3 text-sm text-soft">Nothing matches that.</p></S.Empty>}
+      <S.List className="min-h-0 flex-1 scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:p-0">{options.map((o) => <S.Item key={o.value} value={o.value} label={o.label} className="grid cursor-pointer grid-cols-[minmax(0,1fr)_1rem] items-center gap-3 rounded-lg px-2.5 py-1.5 outline-none select-none data-highlighted:bg-well data-selected:font-semibold pointer-coarse:py-2.5"><S.ItemText>{o.label}</S.ItemText><S.ItemIndicator className="text-act"><Icon n="check" size={14} /></S.ItemIndicator></S.Item>)}</S.List></S.Popup></S.Positioner></S.Portal></S.Root>;
+  return long ? <S.FilterProvider autoHighlight>{list}</S.FilterProvider> : list;
+}
+export function Select({ label, hint, value, onChange, options, disabled }: { label: string; hint?: ReactNode; value: string; onChange: (v: string) => void; options: Option[]; disabled?: boolean }) { return <Field label={label} hint={hint}>{(a) => <Picker {...a} value={value} onChange={onChange} options={options} disabled={disabled} />}</Field>; }
