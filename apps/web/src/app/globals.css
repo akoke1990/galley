@@ -16,7 +16,7 @@
 @font-face { font-family: 'Besley'; font-weight: 400 900; font-display: swap; src: url('../fonts/besley-ext.woff2') format('woff2'); unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0; }
 @font-face { font-family: 'Besley'; font-weight: 400 900; font-display: swap; src: url('../fonts/besley.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
 @theme {
-  --color-ground: #f6f8f6; --color-desk: #eef2ef; --color-sheet: #ffffff; --color-well: #f4f7f5; --color-line: #e3e9e5; --color-edge: #848f89;
+  --color-ground: #f6f8f6; --color-desk: #eef2ef; --color-sheet: #ffffff; --color-well: #f4f7f5; --color-line: #e3e9e5; --color-edge: #76827b;
   --color-ink: #1a211d; --color-ink-2: #37413b; --color-soft: #56615a;
   --color-act: #00744a; --color-act-dark: #005435; --color-act-wash: #e2f7eb; --color-act-line: #a9e2c3; --color-bright: #12b26b; --color-deep: #043d29; --color-mint: #b5f3d0;
   --color-stop: #bd2b1c; --color-stop-wash: #fdf0ed; --color-stop-line: #f1c4bc; --color-go: #00744a; --color-go-wash: #e2f7eb; --color-wait: #805300; --color-wait-wash: #fdf4dc; --color-wait-line: #ecd59b;
