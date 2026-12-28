@@ -1,10 +1,10 @@
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import '@fastify/cookie';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { GalleyError, type Actor } from '@galley/governance';
 import type { Deps } from './deps.js';
-import { t } from './db/index.js';
-import { hashToken } from './crypto.js';
+import { t, type Db, type Tx } from './db/index.js';
+import { hashToken, newToken } from './crypto.js';
 
 export const COOKIE = 'galley_session';
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -13,10 +13,18 @@ const actorOf = (u: UserRow, x: Pick<Actor, 'via' | 'scopes' | 'clientName'>): A
   if (u.disabled) throw new GalleyError('UNAUTHENTICATED', 'This account is disabled.');
   return { tenantId: u.tenantId, userId: u.id, name: u.name, role: u.role, libraryIds: u.libraryIds, ...x };
 };
+const HOURS = 12;
+/** The one place a web session begins, whether by password or by single sign-on. */
+export async function startSession(db: Db | Tx, env: Deps['env'], reply: Pick<FastifyReply, 'setCookie'>, userId: string): Promise<void> {
+  const token = newToken('ses');
+  await db.insert(t.sessions).values({ tokenHash: hashToken(token), userId, expiresAt: new Date(Date.now() + HOURS * 3600_000) });
+  reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: env.WEB_URL.startsWith('https:'), maxAge: HOURS * 3600 });
+}
 /** Who a request counts against. Only a live session or token earns its own allowance, so made-up credentials share their address's. */
 export async function rateKey(d: Deps, req: FastifyRequest): Promise<string> {
   const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1], cookie = req.cookies?.[COOKIE] ?? new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
-  if (bearer) { const h = hashToken(bearer), [x] = await d.db.select({ u: t.oauthTokens.userId, c: t.oauthTokens.clientId }).from(t.oauthTokens).where(and(eq(t.oauthTokens.tokenHash, h), isNull(t.oauthTokens.revokedAt), gt(t.oauthTokens.expiresAt, new Date()))); if (x) return `who:${x.u}:${x.c}`; }
+  if (bearer) { const h = hashToken(bearer), [x] = await d.db.select({ u: t.oauthTokens.userId, c: t.oauthTokens.clientId }).from(t.oauthTokens).where(and(eq(t.oauthTokens.tokenHash, h), isNull(t.oauthTokens.revokedAt), gt(t.oauthTokens.expiresAt, new Date()))); if (x) return `who:${x.u}:${x.c}`;
+    if (req.url.startsWith('/scim/')) { const [k] = await d.db.select({ id: t.scimTokens.id }).from(t.scimTokens).where(and(eq(t.scimTokens.tokenHash, h), isNull(t.scimTokens.revokedAt))); if (k) return `scim:${k.id}`; } }
   else if (cookie) { const [x] = await d.db.select({ u: t.sessions.userId }).from(t.sessions).where(and(eq(t.sessions.tokenHash, hashToken(cookie)), gt(t.sessions.expiresAt, new Date()))); if (x) return `who:${x.u}`; }
   return `ip:${req.ip}`;
 }

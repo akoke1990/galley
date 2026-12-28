@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { GalleyError, ROLES, authorize } from '@galley/governance';
 import { reviewConnector } from '@galley/connectors';
 import { hashPassword } from '../crypto.js';
 import { t } from '../db/index.js';
 import { audit } from '../services/audit.js';
+import { endAccess, isLastSuperAdmin, lockPeople, syncPerson } from '../services/directory.js';
 import { loadEmail } from '../services/documents.js';
 import { loadLibrary } from '../services/library.js';
 import { loadConnection, toConfig, upstream } from '../services/release.js';
@@ -13,8 +14,13 @@ import type { App, Services } from '../server.js';
 const Id = z.object({ id: z.string() });
 export function peopleRoutes(app: App, s: Services) {
   const { db, env } = s.d, tags = ['People and libraries'];
-  const view = (u: typeof t.users.$inferSelect) => ({ id: u.id, name: u.name, email: u.email, role: u.role, library_ids: u.libraryIds, disabled: u.disabled });
-  app.get('/v1/users', { schema: { tags, summary: 'List people' } }, async (req) => { const a = await s.actor(req); authorize(a, 'user.manage'); return { data: (await db.select().from(t.users).where(eq(t.users.tenantId, a.tenantId)).orderBy(asc(t.users.name))).map(view) }; });
+  const view = (u: typeof t.users.$inferSelect) => ({ id: u.id, name: u.name, email: u.email, role: u.role, library_ids: u.libraryIds, disabled: u.disabled, role_source: u.roleSource, disabled_by: u.disabledBy, has_password: !!u.passwordHash });
+  app.get('/v1/users', { schema: { tags, summary: 'List people' } }, async (req) => {
+    const a = await s.actor(req); authorize(a, 'user.manage');
+    const [rows, links, managed] = await Promise.all([db.select().from(t.users).where(eq(t.users.tenantId, a.tenantId)).orderBy(asc(t.users.name)), db.select({ id: t.ssoIdentities.userId, at: t.ssoIdentities.lastSignInAt }).from(t.ssoIdentities).where(eq(t.ssoIdentities.tenantId, a.tenantId)).orderBy(asc(t.ssoIdentities.lastSignInAt)), db.select({ id: t.scimUsers.userId }).from(t.scimUsers).where(and(eq(t.scimUsers.tenantId, a.tenantId), isNull(t.scimUsers.deletedAt)))]);
+    const last = new Map(links.map((l) => [l.id, l.at])), scim = new Set(managed.map((m) => m.id));
+    return { data: rows.map((u) => ({ ...view(u), sso_last_sign_in_at: last.get(u.id) ?? null, scim_managed: scim.has(u.id) })) };
+  });
   app.post('/v1/users', { schema: { tags, summary: 'Add a person', body: z.object({ name: z.string().trim().min(1).max(100), email: z.email(), role: z.enum(ROLES), library_ids: z.array(z.string()).default([]), password: z.string().min(12).max(200) }) } }, async (req, reply) => {
     const a = await s.actor(req); authorize(a, 'user.manage'); const b = req.body, email = b.email.toLowerCase();
     for (const l of b.library_ids) await loadLibrary(db, a, l);
@@ -26,17 +32,24 @@ export function peopleRoutes(app: App, s: Services) {
       return reply.code(201).send({ data: view(u) });
     });
   });
-  app.patch('/v1/users/:id', { schema: { tags, summary: 'Change role, library access or status', params: Id, body: z.object({ role: z.enum(ROLES), library_ids: z.array(z.string()), disabled: z.boolean() }).partial().strict() } }, async (req) => {
+  app.patch('/v1/users/:id', { schema: { tags, summary: 'Change role, library access or status', params: Id, body: z.object({ role: z.enum(ROLES), library_ids: z.array(z.string()), disabled: z.boolean(), role_source: z.enum(['hand', 'directory']) }).partial().strict() } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'user.manage'); const b = req.body;
     for (const l of b.library_ids ?? []) await loadLibrary(db, a, l);
     return db.transaction(async (tx) => {
+      await lockPeople(tx, a.tenantId);
       const [u] = await tx.select().from(t.users).where(and(eq(t.users.id, req.params.id), eq(t.users.tenantId, a.tenantId))).for('update');
       if (!u) throw new GalleyError('NOT_FOUND', 'Person not found.');
-      const loses = u.role === 'super_admin' && (b.disabled || (b.role && b.role !== 'super_admin'));
-      if (loses && !(await tx.select().from(t.users).where(and(eq(t.users.tenantId, a.tenantId), eq(t.users.role, 'super_admin'), eq(t.users.disabled, false), ne(t.users.id, u.id)))).length) throw new GalleyError('VALIDATION', 'Keep at least one active super admin.');
-      const next = { role: b.role ?? u.role, libraryIds: b.library_ids ?? u.libraryIds, disabled: b.disabled ?? u.disabled };
-      const [n] = await tx.update(t.users).set(next).where(eq(t.users.id, u.id)).returning();
-      await audit(tx, a, 'user.updated', { type: 'user', id: u.id }, { name: u.name, from: { role: u.role, libraries: u.libraryIds, disabled: u.disabled }, to: { role: next.role, libraries: next.libraryIds, disabled: next.disabled } });
+      if ((b.disabled || (b.role && b.role !== 'super_admin')) && await isLastSuperAdmin(tx, u)) throw new GalleyError('VALIDATION', 'Keep at least one active super admin who can sign in with a password.');
+      const role = b.role ?? u.role, libraryIds = b.library_ids ?? u.libraryIds, moved = role !== u.role || JSON.stringify(libraryIds) !== JSON.stringify(u.libraryIds);
+      if (b.role_source === 'directory' && (moved || role === 'super_admin')) throw new GalleyError('VALIDATION', role === 'super_admin' ? 'The directory never manages super admins.' : 'Either set the role here or leave it to the directory, not both.');
+      // A role set by hand stays until someone gives it back to the directory.
+      const next = { role, libraryIds, disabled: b.disabled ?? u.disabled, roleSource: b.role_source ?? (moved ? 'hand' as const : u.roleSource), disabledBy: b.disabled === undefined ? u.disabledBy : b.disabled ? 'hand' as const : null };
+      let [n] = await tx.update(t.users).set(next).where(eq(t.users.id, u.id)).returning();
+      if (b.disabled) await endAccess(tx, u.id);
+      // Someone switched back on by hand is visible to the directory again.
+      if (b.disabled === false) await tx.update(t.scimUsers).set({ deletedAt: null }).where(and(eq(t.scimUsers.userId, u.id), sql`not exists (select 1 from scim_users other where other.tenant_id = ${u.tenantId} and other.user_id <> ${u.id} and other.deleted_at is null and lower(other.user_name) = lower(${t.scimUsers.userName}))`));
+      await audit(tx, a, 'user.updated', { type: 'user', id: u.id }, { name: u.name, from: { role: u.role, libraries: u.libraryIds, disabled: u.disabled, roleSource: u.roleSource }, to: { role, libraries: libraryIds, disabled: next.disabled, roleSource: next.roleSource } });
+      if (b.role_source === 'directory') n = await syncPerson(tx, a, n!);
       return { data: view(n!) };
     });
   });

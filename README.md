@@ -114,12 +114,13 @@ The test commands need `docker compose up -d`, which `pnpm dev` runs for you.
 
 ## Before you put this on the internet
 
-This repository runs on one computer. For a shared deployment, also set up HTTPS (cookies turn secure when `WEB_URL` is https), managed Postgres, Redis and storage, a secrets manager for `SECRET_KEY`, single sign-on, a rate limiter at the edge, backups, and a second home for the audit log's latest hash. Remove the demo company first.
+This repository runs on one computer. For a shared deployment, also set up HTTPS (cookies turn secure when `WEB_URL` is https), managed Postgres, Redis and storage, a secrets manager for `SECRET_KEY`, [single sign-on and directory sync](docs/SSO_AND_SCIM.md), a rate limiter at the edge, backups, and a second home for the audit log's latest hash. Remove the demo company first.
 
 ## Read more
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layout, data model, rule engine, compiler, MCP sign-in
 - [docs/SPEC_PARITY_MATRIX.md](docs/SPEC_PARITY_MATRIX.md): what matches Stensul, what is simulated, what is not built
+- [docs/SSO_AND_SCIM.md](docs/SSO_AND_SCIM.md): sign-in with a work account, and people and roles from your directory
 - [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md): each platform's calls and what to verify first
 
 ## License

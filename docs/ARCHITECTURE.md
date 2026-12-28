@@ -71,6 +71,8 @@ Web sessions use an HTTP-only cookie. Connections use OAuth 2.1 authorization co
 
 The MCP server is a resource server that publishes RFC 9728 metadata. Its tokens name it as their audience, and the API refuses them. The MCP server exchanges each one at `/oauth/token` for a token the API accepts, and proves it is the MCP server with an internal key. Its 27 tools hold no rules of their own.
 
+Single sign-on is OpenID Connect with PKCE, state and nonce. Directory sync is SCIM 2.0 at `/scim/v2`, with tokens of its own that open nothing else. Both change people through `services/directory.ts`, which turns groups into a role, never touches a super admin's role, and ends sessions and tokens when someone is switched off. See [SSO_AND_SCIM.md](SSO_AND_SCIM.md).
+
 Rate limits count per person or token. Only a live session or token earns its own allowance. Made-up credentials share the limit of the address they come from.
 
 ## Web app

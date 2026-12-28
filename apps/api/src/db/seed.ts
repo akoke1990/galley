@@ -3,13 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { h, instantiate, p, type Doc, type SegmentSet } from '@galley/ast';
 import type { Actor } from '@galley/governance';
-import { PROVIDERS, sandboxConfig, startSandbox } from '@galley/connectors';
+import { PROVIDERS, SANDBOX_SSO, sandboxConfig, startSandbox } from '@galley/connectors';
 import { encrypt, hashPassword } from '../crypto.js';
 import type { Deps } from '../deps.js';
 import { audit } from '../services/audit.js';
 import type { ClientOp } from '../services/documents.js';
 import { services } from '../server.js';
-import { ART, LIBRARIES, PASSWORD, RETAIL_MODULES, SEGMENTS, SETS, TEMPLATES, USERS, WEALTH_MODULES, brandBook, modules } from './demo.js';
+import { ART, LIBRARIES, PASSWORD, RETAIL_MODULES, SEGMENTS, SETS, SSO_GROUPS, TEMPLATES, USERS, WEALTH_MODULES, brandBook, modules } from './demo.js';
 import { t } from './index.js';
 
 export interface Seeded { tenantId: string; actors: Record<string, Actor>; libraries: Record<string, string>; templates: Record<string, string>; emails: Record<string, string>; connections: Record<string, string>; sets: Record<string, string> }
@@ -58,6 +58,9 @@ export async function seed(d: Deps, opt: { campaigns?: boolean } = {}): Promise<
       const [row] = await tx.insert(t.connections).values({ tenantId, provider, name: `${PROVIDERS[provider].label} sandbox`, baseUrl: c.baseUrl, authUrl: c.authUrl ?? null, credentials: encrypt(JSON.stringify(c.credentials), env.SECRET_KEY), settings: c.settings, sandbox: true, libraryIds: provider === 'braze' ? [libraries.retail_banking!] : [] }).returning();
       connections[provider] = row!.id;
     }
+    // Offered next to password sign-in, not instead of it. The API ignores it unless the web app runs on this computer.
+    await tx.insert(t.ssoConfigs).values({ tenantId, issuer: `${new URL(env.SANDBOX_URL).origin}${SANDBOX_SSO.path}`, clientId: SANDBOX_SSO.clientId, clientSecret: encrypt(SANDBOX_SSO.clientSecret, env.SECRET_KEY), enabled: true, createPeople: true, groupsClaim: SANDBOX_SSO.groupsClaim, groupMap: SSO_GROUPS.map((g) => ({ group: g.group, role: g.role, library_ids: g.library ? [libraries[g.library]!] : [] })) });
+    await tx.insert(t.ssoDomains).values({ domain: 'acme.example', tenantId });
     await tx.insert(t.llmConfigs).values({ tenantId, provider: 'mock', model: 'sample' });
     await tx.update(t.users).set({ libraryIds: [libraries.retail_banking!] }).where(eq(t.users.id, by.retail!.id));
     await audit(tx, system, 'tenant.created', { type: 'tenant', id: tenantId }, { modules: defs.length, libraries: LIBRARIES.map((l) => l.name), templates: TEMPLATES.map((x) => x.name), segmentSets: SETS.map((x) => x.name) });

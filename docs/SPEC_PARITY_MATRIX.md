@@ -58,7 +58,8 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | `GET /reviewers` | Approval stages are roles, set per library. `GET /v1/users` lists people | `people.test.ts` |
 | `GET /settings`, `GET /capabilities` | Per library, in `GET /v1/libraries/{id}` | `slice.test.ts` |
 | Element-level HTML renders (`/render/elements`, `/isolated`) | | Not built |
-| SCIM `Users`, `Groups`, `Bulk`, `Schemas` | | Not built |
+| SCIM `Users`, `Groups`, `Schemas` | Same resources under `/scim/v2`, with `ResourceTypes` and `ServiceProviderConfig` | `scim.test.ts` |
+| SCIM `Bulk` | | Not built |
 
 ## The three 403 classes
 
@@ -109,7 +110,9 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | Workfront, Asana, Veeva Vault | `packages/connectors` | Sandbox | `connectors.test.ts`, `people.test.ts` |
 | Adobe Experience Manager Assets: browse and copy in | `connectors/assets.ts` | Sandbox | `connectors.test.ts`, `builder.spec.ts` |
 | ZIP, HTML, EML export | `compiler/export.ts` | Built | `compiler.test.ts` |
-| SCIM provisioning, IP allowlist, single sign-on | | Not built | |
+| Single sign-on with OpenID Connect, roles from groups | `services/sso.ts` | Sandbox. Not run against live Entra or Okta. No SAML. No settings screen yet | `sso.test.ts` |
+| SCIM provisioning of people and groups | `services/scim.ts` | Built from the vendors' documented requests. Not run against live Entra or Okta. No settings screen yet | `scim.test.ts` |
+| IP allowlist | | Not built | |
 | Pardot, Campaign Classic, Iterable, Zeta, Responsys and others | | Not built. They would implement `EmailConnector` | |
 | Jira | | Not built. It would implement `WorkConnector` | |
 | Bynder, WebDAM | | Not built. They would implement `AssetConnector` | |

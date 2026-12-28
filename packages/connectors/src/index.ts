@@ -7,6 +7,7 @@ import { asana, veeva, workfront } from './work.js';
 export * from './types.js';
 export { ConnectorError, clearTokenCache } from './http.js';
 export { startSandbox, sandboxConfig } from './sandbox/server.js';
+export { SANDBOX_PEOPLE, SANDBOX_SSO } from './sandbox/idp.js';
 
 export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean }
 export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }

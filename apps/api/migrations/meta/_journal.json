@@ -29,6 +29,13 @@
       "when": 1798430472698,
       "tag": "0003_disconnect",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798432086387,
+      "tag": "0004_sso_and_scim",
+      "breakpoints": true
     }
   ]
 }

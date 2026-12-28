@@ -25,6 +25,22 @@ export async function assertPublicUrl(url: string): Promise<void> {
   const u = new URL(url), found = isIP(u.hostname.replace(/^\[|\]$/g, '')) ? [{ address: u.hostname.replace(/^\[|\]$/g, '') }] : await lookup(u.hostname, { all: true }).catch(() => []);
   if (u.protocol !== 'https:' || u.username || !found.length || !found.every((f) => isPublicIp(f.address))) throw new GalleyError('VALIDATION', 'Use the platform’s public https address.');
 }
+/** `fetch` for a public https address. The checked address is the one connected to, and redirects are returned rather than followed. */
+export async function fetchPublicUrl(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal } = {}): Promise<Response> {
+  await assertPublicUrl(url);
+  const u = new URL(url), host = u.hostname.replace(/^\[|\]$/g, ''), found = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true });
+  if (!found.length || !found.every((f) => isPublicIp(f.address))) throw new GalleyError('VALIDATION', 'Use the platform’s public https address.');
+  const { address, family } = found[0]!;
+  return new Promise((ok, fail) => {
+    const q = httpsRequest(u, { method: init.method ?? 'GET', headers: { ...init.headers, ...(init.body === undefined ? {} : { 'content-length': String(Buffer.byteLength(init.body)) }) }, timeout: 10_000, ...(init.signal ? { signal: init.signal } : {}), lookup: (_h, o, cb) => ((o as { all?: boolean }).all ? (cb as unknown as (e: null, a: object[]) => void)(null, [{ address, family }]) : cb(null, address, family)) }, (r) => {
+      const parts: Buffer[] = []; let n = 0;
+      r.on('data', (c: Buffer) => { n += c.length; if (n > 1024 * 1024) r.destroy(new Error('The answer is too large.')); else parts.push(c); });
+      r.on('error', fail);
+      r.on('end', () => { const headers = new Headers(); for (const [k, v] of Object.entries(r.headers)) for (const x of [v].flat()) if (x !== undefined) headers.append(k, x); const status = r.statusCode ?? 502; ok(new Response([204, 304].includes(status) ? null : Buffer.concat(parts), { status, headers })); });
+    });
+    q.on('timeout', () => q.destroy(new Error('The address did not answer in time.'))); q.on('error', fail); q.end(init.body);
+  });
+}
 /** Fetches a public image. The checked address is the one connected to, so DNS can't be swapped after the check. */
 async function fetchPublic(url: string): Promise<Buffer> {
   let u: URL; try { u = new URL(url); } catch { throw new GalleyError('VALIDATION', 'That is not a valid URL.'); }

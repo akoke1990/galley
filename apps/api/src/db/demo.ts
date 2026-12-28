@@ -14,6 +14,10 @@ export const USERS: { key: string; email: string; name: string; role: Role; libr
   { key: 'legal', email: 'legal@acme.example', name: 'Jordan Pryce', role: 'legal_reviewer' },
   { key: 'viewer', email: 'viewer@acme.example', name: 'Alex Lindqvist', role: 'viewer' },
 ];
+/** The sandbox directory's groups and what each one means here. The order matters: the first match wins. */
+export const SSO_GROUPS: { group: string; role: Exclude<Role, 'super_admin'>; library?: string }[] = [
+  { group: 'Brand team', role: 'brand_admin' }, { group: 'Marketing leads', role: 'marketing_lead' }, { group: 'Legal', role: 'legal_reviewer' }, { group: 'Brand reviewers', role: 'brand_reviewer' }, { group: 'Retail marketing', role: 'marketer', library: 'retail_banking' }, { group: 'Marketing', role: 'marketer' },
+];
 export const ART = [
   { key: 'logo-dark', name: 'Acme logo, dark', alt: 'Acme Global Financial' }, { key: 'logo-light', name: 'Acme logo, light', alt: 'Acme Global Financial' },
   { key: 'horizon', name: 'Path to the horizon', alt: 'A path crossing blue hills toward a flag at sunrise' }, { key: 'meeting', name: 'Advisor meeting', alt: 'An advisor and a client reviewing a plan at a table' },

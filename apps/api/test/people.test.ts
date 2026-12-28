@@ -10,7 +10,7 @@ it('only a super admin manages people, and the last one cannot be removed', asyn
   expect([made.status, made.body.data.email, made.body.data.passwordHash]).toEqual([201, 'new@acme.example', undefined]);
   expect((await admin('POST', '/v1/users', { name: 'Again', email: 'new@acme.example', role: 'viewer', password: 'a-long-first-password' })).status).toBe(422);
   const me = (await admin('GET', '/v1/me')).body.data.id;
-  expect((await admin('PATCH', `/v1/users/${me}`, { role: 'viewer' })).body.error.message).toBe('Keep at least one active super admin.');
+  expect((await admin('PATCH', `/v1/users/${me}`, { role: 'viewer' })).body.error.message).toBe('Keep at least one active super admin who can sign in with a password.');
 });
 it('removing access ends a session that is already open', async () => {
   const viewer = await w.as('viewer'), id = (await viewer('GET', '/v1/me')).body.data.id; expect((await viewer('GET', '/v1/emails')).status).toBe(200);
@@ -84,4 +84,10 @@ it('one Segment Set across a whole email makes three versions, not a product', a
   const made = (await marketer('POST', '/v1/emails', { name: 'Whole email', template_id: w.seeded.templates['Client invitation'] })).body.data.email, set = (await marketer('GET', `/v1/segment-sets?library_id=${lib}`)).body.data[0], content = made.doc.modules.filter((m: { role: string }) => m.role === 'content');
   const r = await marketer('PATCH', `/v1/emails/${made.id}/content`, { save_version: made.save_version, ops: content.map((m: { id: string }) => ({ op: 'apply_segment_set', moduleId: m.id, segmentSetId: set.id, segments: [] })) });
   expect(r.status).toBe(200); expect(content.length).toBeGreaterThan(2); expect((await marketer('GET', `/v1/emails/${made.id}`)).body.data.variants).toHaveLength(set.segments.length);
+});
+it('while single sign-on is required, the last super admin with a password stays', async () => {
+  const me = (await admin('GET', '/v1/me')).body.data, q = (x: string, v: unknown[] = []) => w.pool.query(x, v);
+  await q("insert into users (tenant_id, email, name, role) values ($1, 'second@acme.example', 'Second Admin', 'super_admin')", [me.tenant.id]);
+  await q('update sso_configs set required = true where tenant_id = $1', [me.tenant.id]); expect((await admin('PATCH', `/v1/users/${me.id}`, { role: 'viewer' })).status).toBe(422);
+  await q('update sso_configs set required = false where tenant_id = $1', [me.tenant.id]); expect((await admin('PATCH', `/v1/users/${me.id}`, { role: 'viewer' })).status).toBe(200);
 });

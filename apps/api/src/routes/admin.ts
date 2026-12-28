@@ -6,12 +6,13 @@ import { LLM_PROVIDERS, LlmError, complete, type LlmConfig } from '@galley/ai';
 import { renderVariant } from '@galley/compiler';
 import { PROVIDERS, assetConnector, emailConnector, reviewConnector, workConnector, type ConnectionConfig } from '@galley/connectors';
 import { PROFILES, SIMULATION_NOTE } from '@galley/renderer';
-import { COOKIE } from '../auth.js';
-import { checkPassword, encrypt, hashPassword, hashToken, newToken } from '../crypto.js';
+import { COOKIE, startSession } from '../auth.js';
+import { checkPassword, encrypt, hashToken } from '../crypto.js';
 import { t } from '../db/index.js';
 import { audit, listAudit, verifyChain } from '../services/audit.js';
 import { latestModules, loadLibrary, visibleSegmentSets } from '../services/library.js';
 import { assertPublicUrl } from '../services/assets.js';
+import { ssoConfig } from '../services/directory.js';
 import { loadConnection, toConfig, upstream } from '../services/release.js';
 import { renderOptions } from '../services/documents.js';
 import { llmConfig } from '../services/settings.js';
@@ -21,20 +22,19 @@ const Id = z.object({ id: z.string() });
 // A plain partial() would fill in the schema's defaults and silently reset fields the caller left out.
 const LibraryPatch = z.object({ ...LibraryConfig.shape, qa: LibraryConfig.shape.qa.unwrap() }).partial().strict();
 export function adminRoutes(app: App, s: Services) {
-  const { d, docs, assets, renders } = s, { db, env } = d, secure = env.WEB_URL.startsWith('https:');
+  const { d, docs, assets, renders } = s, { db, env } = d;
 
   // ---------- Session ----------
   const auth = ['Session'];
-  const decoy = hashPassword('decoy');
   app.post('/v1/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute', hook: 'preHandler' as const, keyGenerator: (r: { ip: string; body?: unknown }) => `${r.ip}:${String((r.body as { email?: string } | undefined)?.email).toLowerCase()}` } }, schema: { tags: auth, summary: 'Sign in', body: z.object({ email: z.email(), password: z.string().max(200) }) } }, async (req, reply) => {
     if (req.headers.origin && req.headers.origin !== new URL(env.WEB_URL).origin) throw new GalleyError('UNAUTHENTICATED', 'This request did not come from Galley.');
     const [u] = await db.select().from(t.users).where(eq(t.users.email, req.body.email.toLowerCase()));
-    // The same work happens for unknown emails, so timing does not reveal who has an account.
-    const ok = await checkPassword(req.body.password, u?.passwordHash ?? (await decoy));
+    const ok = await checkPassword(req.body.password, u?.passwordHash);
     if (!u || !ok || u.disabled) throw new GalleyError('UNAUTHENTICATED', 'That email and password do not match.');
-    const token = newToken('ses');
-    await db.insert(t.sessions).values({ tokenHash: hashToken(token), userId: u.id, expiresAt: new Date(Date.now() + 12 * 3600_000) });
-    return reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 12 * 3600 }).send({ data: { id: u.id, name: u.name, role: u.role } });
+    // Said only after the password matched, so it reveals nothing about who has an account. Super admins keep passwords as a way back in.
+    if (u.role !== 'super_admin') { const c = await ssoConfig(db, u.tenantId); if (c?.enabled && c.required) throw new GalleyError('PERMISSION_DENIED', 'Your company uses single sign-on. Sign in with your work account instead.', { reason: 'sso_required' }); }
+    await startSession(db, env, reply, u.id);
+    return reply.send({ data: { id: u.id, name: u.name, role: u.role } });
   });
   app.post('/v1/auth/logout', { schema: { tags: auth, summary: 'Sign out' } }, async (req, reply) => { await s.actor(req); const c = req.cookies[COOKIE]; if (c) await db.delete(t.sessions).where(eq(t.sessions.tokenHash, hashToken(c))); return reply.clearCookie(COOKIE, { path: '/' }).send({ ok: true }); });
   app.get('/v1/me', { schema: { tags: auth, summary: 'Who is signed in' } }, async (req) => { const a = await s.actor(req), [x] = await db.select().from(t.tenants).where(eq(t.tenants.id, a.tenantId)); return { data: { id: a.userId, name: a.name, role: a.role, via: a.via, client: a.clientName ?? null, scopes: a.scopes, permissions: ROLE_PERMISSIONS[a.role], tenant: { id: x!.id, name: x!.name } } }; });

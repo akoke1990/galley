@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import formbody from '@fastify/formbody';
 import multipart from '@fastify/multipart';
 import type { ConnectionConfig, ProviderId } from '../types.js';
+import { SANDBOX_SSO, idpRoutes } from './idp.js';
 
 /** Local stand-ins for each vendor, built from their public docs. They check auth, content types and versions as documented. */
 type Obj = Record<string, any>;
@@ -84,6 +85,8 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
     });
     routes(a, st);
   }, { prefix: `/${p}` });
+
+  await app.register(idpRoutes, { prefix: SANDBOX_SSO.path });
 
   // Test controls
   type P = { Params: { provider: ProviderId } };
