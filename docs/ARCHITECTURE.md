@@ -25,6 +25,12 @@ Galley is a governed creation platform for email and landing pages. People, AI a
 | `apps/mcp` | MCP server over Streamable HTTP and stdio. A thin client of the REST API |
 | `apps/web` | Next.js app |
 
+## Interface parts
+
+`apps/web/src/ui/kit.tsx` is the only place screens take controls from. Dialogs, lists, menus, tips, messages and toggle groups are built on [`@base-ui/react`](https://base-ui.com) (MIT), which handles focus, keys, screen reader roles and positioning. It has no look of its own, so the styling stays in `kit.tsx`, `layers.tsx` and `select.tsx`. It brings in `@floating-ui` for positioning, also MIT.
+
+In the campaign workspace nothing may lie over the page. The toolbar and Ask bar are docked, and section actions stand beside the page. `interface.spec.ts` checks this at three widths. Heights are measured, because fonts and long names change them.
+
 ## Document
 
 `Doc` holds settings, campaign tracking and an ordered list of module instances. A module instance is a copy of a published module: rows, columns, elements, and the guardrails attached to each element. Element ids repeat between modules, so an element is always addressed by module id plus element id.

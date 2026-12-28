@@ -87,10 +87,12 @@ function underline(d: Document, list: { at: Sel; quote: string }[]) {
     const i = text.indexOf(quote); if (i < 0) continue; const put = (x: number, end: boolean) => { const p = parts.findLast((y) => (end ? y.from < x : y.from <= x))!; return [p.n, x - p.from] as const; }, r = d.createRange(); r.setStart(...put(i, false)); r.setEnd(...put(i + quote.length, true)); found.push(r); }
   if (found.length) all.set('galley', new w.Highlight(...found));
 }
-/** The part of the window where the page can be seen: under whatever is stuck to the top, and above the Ask bar. Read each time, because fonts and names change their height. */
+/** The part of the window where the page can be seen: under whatever is stuck to the top, and above the Ask bar and the switch at the bottom of a phone. Read each time, because fonts and names change their height. */
 export function clear() {
-  const stuck = [...document.querySelectorAll<HTMLElement>('[data-roof]')].filter((e) => getComputedStyle(e).position === 'sticky').map((e) => e.getBoundingClientRect().bottom);
-  return { roof: Math.max(0, ...stuck), floor: document.querySelector('[data-over-page]')?.getBoundingClientRect().top ?? innerHeight };
+  // The side navigation is stuck too, but it runs the full height and stands beside the page.
+  const stuck = [...document.querySelectorAll<HTMLElement>('[data-roof]')].filter((e) => getComputedStyle(e).position === 'sticky').map((e) => e.getBoundingClientRect()).filter((r) => r.height < innerHeight / 2).map((r) => r.bottom);
+  const under = [...document.querySelectorAll<HTMLElement>('[data-over-page]')].map((e) => e.getBoundingClientRect()).filter((r) => r.height).map((r) => r.top);
+  return { roof: Math.max(0, ...stuck), floor: Math.min(innerHeight, ...under) };
 }
 /** Brings a card into view. The page may still be finding its height when the card appears, so it looks again until things settle, and stops as soon as the person scrolls, taps or types. */
 const reveal = (el: HTMLElement | null) => {
