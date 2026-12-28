@@ -33,6 +33,7 @@ export class ReleaseService {
     const row = await loadEmail(tx, actor, emailId), conn = await loadConnection(tx, actor.tenantId, connectionId), ctx = await loadLibrary(tx, actor, row.libraryId), page = CMS_PROVIDERS.has(conn.provider);
     if (!page && !EMAIL_PROVIDERS.has(conn.provider)) throw new GalleyError('VALIDATION', `${conn.name} does not receive emails or pages.`);
     if (conn.libraryIds.length && !conn.libraryIds.includes(row.libraryId)) throw new GalleyError('VALIDATION', `${conn.name} is not connected to this library.`);
+    if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'Signatures are rolled out to people, not deployed.');
     if (page !== (row.channel === 'landing_page')) throw new GalleyError('VALIDATION', page ? `${conn.name} is a website. It takes landing pages, not emails.` : 'Landing pages go to a website, or are exported as HTML.');
     const opt = renderOptions(ctx, this.d.env.API_URL), cfg = () => toConfig(conn, this.d.env.SECRET_KEY), name = `${row.name} [${row.id.slice(0, 8)}]`, again = (externalId?: string | null) => (externalId ? { externalId } : {});
     try {
@@ -79,6 +80,7 @@ export class ReleaseService {
     authorize(actor, 'email.deploy');
     const out = await this.d.db.transaction(async (tx) => {
       const row = await loadEmail(tx, actor, emailId, true), ctx = await loadLibrary(tx, actor, row.libraryId);
+      if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'Signatures are copied or rolled out for one person at a time.');
       await this.reviews.assertReleasable(tx, actor, row);
       const opt = renderOptions(ctx, this.d.env.API_URL), variants = exportVariants(row.doc, opt), v = variantKey ? variants.find((x) => x.key === variantKey) : variants.at(-1), name = row.name.replace(/[^\w.-]+/g, '-');
       if (!v) throw new GalleyError('NOT_FOUND', 'That audience version does not exist.');

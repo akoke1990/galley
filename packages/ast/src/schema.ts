@@ -145,6 +145,15 @@ export const Row = z.object({ columns: z.array(Column).min(1).max(4) });
 export const ModuleStyle = z.object({ background: Hex.optional(), paddingY: z.number().min(0).max(96).optional(), paddingX: z.number().min(0).max(96).optional() });
 export const Variation = z.object({ key: z.string(), name: z.string(), background: Hex, text: Hex, accent: Hex, accentText: Hex });
 
+/** Signatures only: which people and which days a part is for. Part of the document, so an approval covers it. */
+export const Day = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 'Use a date such as 2026-03-31');
+export const When = z.object({
+  countries: z.array(z.string().regex(/^[A-Z]{2}$/, 'Use two-letter country codes')).min(1).max(100).optional(),
+  others: z.literal(true).optional().describe('Everyone whose country no other copy of this part names'),
+  from: Day.optional(),
+  to: Day.optional(),
+}).strict();
+
 export const ModuleRole = z.enum(['header', 'content', 'footer']);
 export const ModuleDef = z.object({
   key: z.string().regex(/^[a-z0-9_]+$/),
@@ -152,7 +161,7 @@ export const ModuleDef = z.object({
   category: z.string(),
   rationale: z.string().describe('What the module is for; assistants match briefs against this'),
   role: ModuleRole,
-  channels: z.array(z.enum(['email', 'landing_page'])).min(1),
+  channels: z.array(z.enum(['email', 'landing_page', 'signature'])).min(1),
   version: z.number().int().positive(),
   updatePolicy: z.enum(['mandatory', 'optional']).default('optional'),
   style: ModuleStyle.default({}),
@@ -171,9 +180,12 @@ export const ModuleInstance = z.object({
   style: ModuleStyle.default({}),
   rows: z.array(Row).min(1),
   dynamic: DynamicModule.optional(),
+  when: When.optional(),
 });
 
-export const Channel = z.enum(['email', 'landing_page']);
+export const Channel = z.enum(['email', 'landing_page', 'signature']);
+/** What people call a document of each kind. */
+export const CHANNEL_NOUN = { email: 'email', landing_page: 'landing page', signature: 'signature' } as const;
 export const DocSettings = z.object({ title: z.string().default(''), subject: z.string().default(''), preheader: z.string().default('') });
 export const Doc = z.object({
   channel: Channel,
@@ -230,6 +242,8 @@ export type DynamicModule = z.infer<typeof DynamicModule>;
 export type ModuleDef = z.infer<typeof ModuleDef>;
 export type ModuleInstance = z.infer<typeof ModuleInstance>;
 export type Variation = z.infer<typeof Variation>;
+export type Channel = z.infer<typeof Channel>;
+export type When = z.infer<typeof When>;
 export type Doc = z.infer<typeof Doc>;
 export type BrandBook = z.infer<typeof BrandBook>;
 export type LibraryConfig = z.infer<typeof LibraryConfig>;

@@ -43,6 +43,13 @@
       "when": 1798463346049,
       "tag": "0005_mcp_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798467754642,
+      "tag": "0006_signatures",
+      "breakpoints": true
     }
   ]
 }

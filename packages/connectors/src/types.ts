@@ -1,6 +1,6 @@
 import type { Package, WebPage } from '@galley/compiler';
 
-export type ProviderId = 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua' | 'veeva' | 'workfront' | 'asana' | 'aem' | 'mailgun' | 'wordpress';
+export type ProviderId = 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua' | 'veeva' | 'workfront' | 'asana' | 'aem' | 'bamboohr' | 'googledirectory' | 'entra' | 'gmail' | 'mailgun' | 'wordpress';
 export type EmailProviderId = Extract<ProviderId, 'sfmc' | 'marketo' | 'braze' | 'ajo' | 'eloqua' | 'mailgun'>;
 export type WorkProviderId = Extract<ProviderId, 'workfront' | 'asana'>;
 export interface ConnectionConfig { provider: ProviderId; baseUrl: string; authUrl?: string; credentials: Record<string, string>; settings: Record<string, unknown> }
@@ -41,4 +41,17 @@ export interface AssetConnector {
   provider: ProviderId;
   browse(path: string): Promise<AssetFolder>;
   fetch(path: string): Promise<{ name: string; title: string; body: Buffer }>;
+}
+
+export type HrFact = 'name' | 'title' | 'department' | 'office' | 'phone' | 'mobile';
+/** A detail that is absent is unknown and changes nothing. An empty one is known to be empty. */
+export interface HrPerson { /** The HR system's own ID, which survives a new name or address. */ key: string; email: string; /** null when the system did not say. */ active: boolean | null; facts: Partial<Record<HrFact, string>>; groups?: string[] | undefined; /** The mail system the person has a mailbox in. Empty when they have none there; left out when the system cannot know. */ mail?: 'google' | 'microsoft' | '' }
+/** Somewhere that knows a company's people: an HR system or a mail directory. Read only. To add another one, implement this and list it in PROVIDERS. */
+export interface HrConnector { provider: ProviderId; /** Whose word this counts as when sources disagree. */ source: 'hr' | 'entra' | 'google'; /** What is requested beyond name, title and status, for the audit log. */ fields: readonly string[]; /** The whole company, or an error. Never part of it. */ people(): Promise<HrPerson[]> }
+/** A mail service that keeps signatures. */
+export interface MailboxConnector {
+  provider: ProviderId; maxChars: number;
+  read(email: string): Promise<{ address: string; html: string }>;
+  /** Answers with what the service stored, which may differ from what was sent. */
+  write(email: string, html: string): Promise<{ address: string; html: string }>;
 }

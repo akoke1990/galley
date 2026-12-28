@@ -25,6 +25,7 @@ export function aiRoutes(app: App, s: Services) {
   const start = async (req: FastifyRequest, id: string, version: number) => {
     const actor = await s.actor(req); authorize(actor, 'email.edit', 'emails:write');
     const { row, ctx } = await docs.read(actor, id);
+    if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'AI does not write signatures. Their words come from people’s details and from Legal.');
     if (row.status === 'deployed') throw new GalleyError('INVALID_STATE', 'Deployed emails cannot be edited. Copy it and edit the copy.');
     if (row.saveVersion !== version) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again first.', { yours: version, current: row.saveVersion });
     return { actor, row, ctx, cfg: await llmConfig(d, actor.tenantId), common: { ...(row.brief ? { brief: row.brief } : {}), tryOp: docs.trial(actor, row, ctx), signal: AbortSignal.timeout(BUDGET_MS) } };
@@ -57,7 +58,7 @@ export function aiRoutes(app: App, s: Services) {
   app.post('/v1/emails/:id/ai/audiences', { config, schema: { tags, summary: 'Suggest copy for every audience in a Segment Set', description: `${NOTE} Figures, dates, prices and claims that are in a version but not in the base or the brief are listed under \`flags\`.`, params: Id, body: z.object({ segment_set_id: z.string().max(200).describe('Set id or name'), module_ids: z.array(z.number().int()).min(1).max(20).optional().describe('Leave out to use the modules that already have this set'), guidance: z.string().trim().max(1000).optional(), save_version, preview_variant }).strict() } }, async (req) => {
     const b = req.body, x = await start(req, req.params.id, b.save_version); authorize(x.actor, 'email.edit', 'dynamic-content:write');
     if (!x.ctx.library.segmentSetsEnabled) throw new GalleyError('VALIDATION', 'Segment Sets are not enabled for this library.');
-    if (x.row.doc.channel !== 'email') throw new GalleyError('VALIDATION', 'Segment Sets apply to emails. Landing pages do not support them.');
+    if (x.row.doc.channel !== 'email') throw new GalleyError('VALIDATION', 'Segment Sets apply to emails only.');
     // A module keeps the set it was given, even if an admin changed the library's copy since.
     const is = (y: { id: string; name: string }) => y.id === b.segment_set_id || y.name === b.segment_set_id, used = x.row.doc.modules.find((m) => m.dynamic && is(m.dynamic.set) && (!b.module_ids || b.module_ids.includes(m.id)))?.dynamic?.set, row = used ? undefined : (await visibleSegmentSets(db, x.actor.tenantId, x.ctx.row.id)).find(is), set = used ?? (row ? { ...row.data, id: row.id } : undefined);
     if (!set) throw new GalleyError('NOT_FOUND', 'That Segment Set is not available in this library.');
@@ -67,7 +68,7 @@ export function aiRoutes(app: App, s: Services) {
 
   app.post('/v1/emails/:id/ai/review', { config, schema: { tags, summary: 'List what a legal reviewer may question', description: 'Advice only. It never blocks, approves or changes anything, and is not legal advice. A finding is returned only if its quote is really in the email.', params: Id, body: z.object({ save_version: save_version.optional() }).strict() } }, async (req) => {
     const actor = await s.actor(req); authorize(actor, 'comment.write', 'emails:read');
-    const { row, ctx } = await docs.read(actor, req.params.id);
+    const { row, ctx } = await docs.read(actor, req.params.id); if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'The AI reviewer reads marketing copy, not signatures.');
     if (req.body.save_version !== undefined && row.saveVersion !== req.body.save_version) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again first.', { yours: req.body.save_version, current: row.saveVersion });
     const cfg = await llmConfig(d, actor.tenantId), r = await modelErrors(() => reviewCopy(cfg, row.doc, ctx, { ...(row.brief ? { brief: row.brief } : {}), signal: AbortSignal.timeout(BUDGET_MS) }));
     await db.transaction((tx) => audit(tx, actor, 'ai.reviewed', { type: 'email', id: row.id }, { provider: r.writer.provider, model: r.writer.model, saveVersion: row.saveVersion, contentHash: row.contentHash, findings: r.findings.length, discarded: r.discarded }));

@@ -18,4 +18,7 @@ export const variantOf = (vs: Variant[], key: string | null) => vs.find((v) => v
 export const words = (s: string) => { const x = s.replace(/[_.]/g, ' '); return x.charAt(0).toUpperCase() + x.slice(1); };
 export const when = (s: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(s));
 export const day = (s: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(s));
+/** Where a document is worked on, and what people call it. */
+export const homeOf = (e: { id: string; channel?: Doc['channel'] }) => `/${e.channel === 'signature' ? 'signatures' : 'emails'}/${e.id}`;
+export const nounOf = (e: { channel?: Doc['channel'] }) => (e.channel === 'signature' ? 'signature' : 'campaign');
 export type { Doc };

@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import type { AnyNode, Element as Dom } from 'domhandler';
-import { elementsOf, elementText, type Doc, type LibraryConfig } from '@galley/ast';
+import { PERSON_TAG, elementsOf, elementText, isPersonField, type Doc, type LibraryConfig } from '@galley/ast';
 import { contrast, requiredContrast } from './color.js';
 import { moduleLifecycleIssues } from './ops.js';
 import { auditElement, type PolicyContext } from './policy.js';
@@ -42,7 +42,13 @@ export const QA_RULES: Record<string, { category: QaCategory; severity: Severity
   'gmail-clip': { category: 'deliverability', severity: 'block', title: 'Gmail clipping size' },
   'spam-trigger': { category: 'deliverability', severity: 'warn', title: 'Spam triggers' },
   'unsubscribe-missing': { category: 'deliverability', severity: 'block', title: 'Unsubscribe link and postal address' },
+  'signature-size': { category: 'deliverability', severity: 'block', title: 'Signature fits in Gmail' },
+  'signature-person': { category: 'structure', severity: 'block', title: 'Signature names the person' },
 };
+/** Gmail's own limit for one signature, counted in characters of HTML. */
+export const GMAIL_SIGNATURE_CHARS = 10_000;
+/** Rules about marketing messages. A signature has no subject, is not tracked, and carries its own legal text by region. */
+export const NOT_FOR_SIGNATURES: ReadonlySet<string> = new Set(['subject-missing', 'preheader-missing', 'gmail-clip', 'spam-trigger', 'unsubscribe-missing', 'tracking-missing', 'disclaimer-missing', 'title-missing', 'lang-missing']);
 export const GMAIL_CLIP_BYTES = 102 * 1024;
 export const VAGUE = /^(?:click(?: here)?|here|read more|learn more|more|more info|this|link|go|tap here|details|continue|see more|find out more)[\s.!>›»→]*$/i;
 export const BULLET = /^\s*(?:[•·▪◦‣●*–—-]|\d{1,2}[.)])\s+\S/;
@@ -59,8 +65,8 @@ function styleOf(el: Dom): Record<string, string> {
   return out;
 }
 
-function checkVariant(v: RenderedVariant, ctx: PolicyContext): Raw[] {
-  const $ = cheerio.load(v.html), out: Raw[] = [], email = v.doc.channel === 'email';
+function checkVariant(v: RenderedVariant, context: PolicyContext): Raw[] {
+  const $ = cheerio.load(v.html), out: Raw[] = [], email = v.doc.channel === 'email', signature = v.doc.channel === 'signature', ctx = { ...context, channel: v.doc.channel };
   const place = (n: Dom): Pick<Raw, 'moduleId' | 'elementId' | 'location'> => {
     const e = $(n).closest('[data-g-el]').attr('data-g-el'), m = $(n).closest('[data-g-mod]').attr('data-g-mod');
     const moduleId = m ? Number(m) : undefined, elementId = e ? Number(e.split(':')[1]) : undefined;
@@ -70,7 +76,7 @@ function checkVariant(v: RenderedVariant, ctx: PolicyContext): Raw[] {
     const nth = el ? elementsOf(mod).filter((x) => x.type === el.type).indexOf(el) + 1 : 0;
     return { moduleId, ...(elementId ? { elementId } : {}), location: el ? `the ${ordinal(nth)} ${el.type} in ${mod.name} (module ${mi + 1})` : `${mod.name} (module ${mi + 1})` };
   };
-  const add = (rule: string, message: string, n?: Dom): void => { out.push({ rule, message, ...(n ? place(n) : {}) }); };
+  const add = (rule: string, message: string, n?: Dom): void => { if (signature && NOT_FOR_SIGNATURES.has(rule)) return; out.push({ rule, message, ...(n ? place(n) : {}) }); };
 
   // Document
   if (!$('html').attr('lang')?.trim()) add('lang-missing', 'The document has no language.');
@@ -173,6 +179,12 @@ function checkVariant(v: RenderedVariant, ctx: PolicyContext): Raw[] {
     if (hits.length) add('spam-trigger', `Phrases that often trigger spam filters: ${hits.join(', ')}.`);
     if (!$('a[data-g-system="1"]').length && !/unsubscribe/i.test($('a').text())) add('unsubscribe-missing', 'There is no unsubscribe link.');
   }
+  if (signature) {
+    const size = stripAnnotations($('body').html() ?? '').trim().length, copy = JSON.stringify(v.doc.modules), used = [...copy.matchAll(PERSON_TAG)].map((m) => m[1]!);
+    if (size > GMAIL_SIGNATURE_CHARS) add('signature-size', `The signature is ${size.toLocaleString('en-US')} characters of HTML. Gmail accepts ${GMAIL_SIGNATURE_CHARS.toLocaleString('en-US')}.`);
+    if (!used.includes('name')) add('signature-person', 'The signature never shows the person\u2019s name.');
+    for (const x of new Set(used)) if (!isPersonField(x)) add('signature-person', `Galley does not know a detail called "${x}".`);
+  } else if (/\{\{\s*person\./.test(JSON.stringify(v.doc.modules))) add('link-invalid', 'Details about a person work in signatures only.');
   return out;
 }
 

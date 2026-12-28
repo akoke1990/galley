@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, ilike, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, ilike, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { canonicalJson, contentHash, elementsOf, findModule, instantiate, type Doc, type ElementPatch } from '@galley/ast';
 import { GalleyError, Op, applyOps, assertLibrary, authorize, locked, runQa, type Actor, type Declined, type QaReport } from '@galley/governance';
@@ -26,8 +26,11 @@ export async function loadEmail(db: Db | Tx, actor: Actor, id: string, lock = fa
   const [row] = lock ? await q.for('update') : await q;
   if (!row) throw new GalleyError('NOT_FOUND', 'Email not found.');
   try { assertLibrary(actor, row.libraryId); } catch { throw new GalleyError('NOT_FOUND', 'Email not found.'); }
+  if (row.channel === 'signature') peopleOnly(actor);
   return row;
 }
+/** Signatures reach people's mailboxes with their details in them, so assistants and API tokens can neither read nor change them. */
+const peopleOnly = (actor: Actor) => { if (actor.via === 'agent') throw new GalleyError('PERMISSION_DENIED', 'That is an employee signature. Signatures are read and edited in Galley, not through an assistant.'); };
 
 /** Fills image facts from the asset record, so size and weight can't be misreported by a client. */
 async function resolveImages(tx: Db | Tx, actor: Actor, ops: Op[]): Promise<Op[]> {
@@ -127,6 +130,7 @@ export class DocumentService {
       doc = { channel, lang: c.library.languages[0]!, settings: { title: '', subject: '', preheader: '' }, tracking: {}, modules: [...fixed(c.library.fixedHeader), ...body, ...fixed(c.library.fixedFooter)].map((m, i) => instantiate(m, i + 1)) };
       libraryId = c.row.id;
     }
+    if (doc.channel === 'signature') peopleOnly(actor);
     const ctx = await loadLibrary(tx, actor, libraryId!), lang = input.lang ?? doc.lang;
     if (!ctx.library.languages.includes(lang)) throw new GalleyError('VALIDATION', `${lang} is not a language this library supports.`, { languages: ctx.library.languages });
     const badTag = input.tags?.find((x) => !ctx.library.tags.includes(x));
@@ -196,7 +200,8 @@ export class DocumentService {
     if (q.q) w.push(ilike(t.emails.name, `%${q.q.replace(/[\\%_]/g, '\\$&')}%`));
     if (q.status) w.push(eq(t.emails.status, q.status as EmailRow['status']));
     if (q.libraryId) w.push(eq(t.emails.libraryId, q.libraryId));
-    if (q.channel) w.push(eq(t.emails.channel, q.channel as Doc['channel']));
+    // Signatures have their own place, so a plain list of campaigns leaves them out.
+    w.push(q.channel ? eq(t.emails.channel, q.channel as Doc['channel']) : ne(t.emails.channel, 'signature'));
     if (q.lang) w.push(eq(t.emails.lang, q.lang));
     if (q.sourceId) w.push(eq(t.emails.sourceId, q.sourceId));
     if (q.tag) w.push(sql`${t.emails.tags} ? ${q.tag}`);

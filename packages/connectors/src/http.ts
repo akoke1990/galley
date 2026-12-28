@@ -15,6 +15,8 @@ export class ConnectorError extends Error {
   }
 }
 
+export const ConnectorErrorOf = (provider: ProviderId, code: string, message: string) => new ConnectorError(provider, 0, code, message);
+
 const TIMEOUT_MS = 30_000, MAX_WAIT_MS = 30_000, ATTEMPTS = 3, MAX_BYTES = 20 * 1024 * 1024;
 export interface Res { status: number; headers: http.IncomingHttpHeaders; body: Buffer; text: string; json: any }
 export interface Req {

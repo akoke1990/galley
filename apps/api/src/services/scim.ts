@@ -1,10 +1,12 @@
 import { and, asc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { canonicalJson } from '@galley/ast';
 import { t, type Db, type Tx } from '../db/index.js';
+import type { ScimWork } from '../db/schema.js';
 import { audit } from './audit.js';
 import { accessFor, applyAccess, domainOf, endAccess, isLastSuperAdmin, lockPeople, scimGroupsOf, ssoConfig, syncPerson, type DirectoryActor, type UserRow } from './directory.js';
 
 /** SCIM 2.0 (RFC 7643 and 7644), as far as Microsoft Entra ID and Okta use it. Every write runs in one transaction and holds the company's people lock. */
-export const S = { user: 'urn:ietf:params:scim:schemas:core:2.0:User', group: 'urn:ietf:params:scim:schemas:core:2.0:Group', list: 'urn:ietf:params:scim:api:messages:2.0:ListResponse', patch: 'urn:ietf:params:scim:api:messages:2.0:PatchOp', error: 'urn:ietf:params:scim:api:messages:2.0:Error' } as const;
+export const S = { user: 'urn:ietf:params:scim:schemas:core:2.0:User', group: 'urn:ietf:params:scim:schemas:core:2.0:Group', work: 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User', list: 'urn:ietf:params:scim:api:messages:2.0:ListResponse', patch: 'urn:ietf:params:scim:api:messages:2.0:PatchOp', error: 'urn:ietf:params:scim:api:messages:2.0:Error' } as const;
 export type ScimType = 'uniqueness' | 'invalidFilter' | 'invalidValue' | 'invalidSyntax' | 'invalidPath' | 'noTarget' | 'mutability';
 export class ScimFail extends Error { constructor(readonly status: number, message: string, readonly scimType?: ScimType) { super(message); } }
 const bad = (m: string, type: ScimType = 'invalidValue') => new ScimFail(400, m, type);
@@ -18,7 +20,7 @@ const isEmail = (v: string) => v.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(v);
 
 // ---------- Reading what directories send ----------
 /** Attribute names ignore case, and may carry the core schema's full name in front. */
-const attr = (path: string) => path.trim().replace(/^urn:ietf:params:scim:schemas:core:2\.0:(user|group):/i, '').toLowerCase();
+const attr = (path: string) => path.trim().replace(/^urn:ietf:params:scim:schemas:core:2\.0:(user|group):/i, '').replace(/^urn:ietf:params:scim:schemas:extension:enterprise:2\.0:user(?=$|:)/i, 'enterprise').toLowerCase();
 /** Finds a key whatever its case. */
 const field = (o: Obj, name: string): unknown => { const k = Object.keys(o).find((x) => x.toLowerCase() === name.toLowerCase()); return k === undefined ? undefined : o[k]; };
 /** Entra may wrap a single value as [{ "value": x }]. */
@@ -78,19 +80,40 @@ export function parsePatch(body: unknown): Op[] {
     if (typeof path === 'string' && path.trim()) return [step(op, path, value)];
     if (op === 'remove') throw bad('A remove operation needs a path.', 'noTarget');
     if (!isObj(value)) throw bad('Without a path, the value must be an object.');
-    // Okta sends { id, displayName }. Extension attributes, which have a full schema name, are not kept.
+    // Okta sends { id, displayName }. Attributes of extensions Galley does not know, which have a full schema name, are not kept.
     return Object.entries(value).filter(([k]) => !/^(id|schemas|meta)$/i.test(k) && attr(k).indexOf('urn:') !== 0).map(([k, v]) => step(op, k, v));
   });
 }
 
 // ---------- People ----------
-interface Want { userName?: string; externalId?: string | null; displayName?: string | null; givenName?: string | null; familyName?: string | null; formattedName?: string | null; email?: string; active?: boolean }
+interface Want { userName?: string; externalId?: string | null; displayName?: string | null; givenName?: string | null; familyName?: string | null; formattedName?: string | null; email?: string; active?: boolean; work?: Work }
+type Work = { [K in keyof ScimWork]?: string | null };
+// ---------- Work details, for signatures ----------
+const PLACE: Record<string, keyof ScimWork> = { formatted: 'formatted', streetaddress: 'street', locality: 'city', region: 'region', postalcode: 'postal', country: 'country' };
+/** Entries of one kind. Home, fax and other entries are dropped here and never stored. */
+const ofType = (v: unknown, type: string) => (Array.isArray(v) ? v : isObj(v) ? [v] : []).filter(isObj).find((x) => String(field(x, 'type') ?? (type === 'work' ? 'work' : '')).toLowerCase() === type);
+const placeFrom = (v: unknown): Work => { const a = ofType(v, 'work'); return Object.fromEntries(Object.entries(PLACE).map(([k, to]) => [to, (a && text(Object.entries(a).find(([x]) => x.toLowerCase() === k)?.[1], `addresses.${k}`)) ?? null])); };
+const phonesFrom = (v: unknown): Work => ({ phone: text(field(ofType(v, 'work') ?? {}, 'value'), 'phoneNumbers.value') ?? null, mobile: text(field(ofType(v, 'mobile') ?? {}, 'value'), 'phoneNumbers.value') ?? null });
+function workFrom(body: Obj): Work {
+  const out: Work = {}, title = text(field(body, 'title'), 'title'), ext = field(body, S.work), phones = field(body, 'phoneNumbers'), places = field(body, 'addresses');
+  if (title !== undefined) out.title = title;
+  if (isObj(ext)) { const d = text(field(ext, 'department'), 'department'); if (d !== undefined) out.department = d; }
+  return { ...out, ...(phones === undefined ? {} : phonesFrom(phones)), ...(places === undefined ? {} : placeFrom(places)) };
+}
+/**
+ * What a signature can use. Entra fills `formatted` with the name of the office and sends the address in parts, while other
+ * directories put the whole address there, so a short line without digits or commas is read as an office name.
+ */
+export function workFacts(w: ScimWork): Partial<Record<'title' | 'department' | 'phone' | 'mobile' | 'office' | 'address' | 'country', string>> {
+  const parts = [w.street, w.city, [w.region, w.postal].filter(Boolean).join(' ')].filter(Boolean).join(', '), line = w.formatted?.replace(/\s*\n\s*/g, ', ') ?? '', isName = !!line && line.length <= 80 && !/[\d,]/.test(line);
+  return { title: w.title ?? '', department: w.department ?? '', phone: w.phone ?? '', mobile: w.mobile ?? '', office: isName ? line : '', address: parts || (isName ? '' : line), country: w.country ?? '' };
+}
 const defined = <T extends Obj>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 function wantFrom(body: unknown): Want {
   if (!isObj(body)) throw bad('The body must be a user.', 'invalidSyntax');
   const n = field(body, 'name'), name = isObj(n) ? n : {}, userName = text(field(body, 'userName'), 'userName'), email = mainEmail(field(body, 'emails'));
   if (userName === null) throw bad('userName is required.');
-  return defined({ userName, externalId: text(field(body, 'externalId'), 'externalId'), displayName: text(field(body, 'displayName'), 'displayName'), givenName: text(field(name, 'givenName'), 'name.givenName'), familyName: text(field(name, 'familyName'), 'name.familyName'), formattedName: text(field(name, 'formatted'), 'name.formatted'), email: email ?? undefined, active: flag(field(body, 'active')) }) as Want;
+  return defined({ userName, externalId: text(field(body, 'externalId'), 'externalId'), displayName: text(field(body, 'displayName'), 'displayName'), givenName: text(field(name, 'givenName'), 'name.givenName'), familyName: text(field(name, 'familyName'), 'name.familyName'), formattedName: text(field(name, 'formatted'), 'name.formatted'), email: email ?? undefined, active: flag(field(body, 'active')), work: workFrom(body) }) as Want;
 }
 function wantFromPatch(body: unknown): Want {
   const w: Want = {}, clear = <T,>(op: Op, v: T) => (op.op === 'remove' ? null : v);
@@ -102,6 +125,19 @@ function wantFromPatch(body: unknown): Want {
     else if (head === 'username') { const v = clear(o, text(o.value, 'userName')); if (!v) throw bad('userName is required.', o.op === 'remove' ? 'mutability' : 'invalidValue'); w.userName = v; }
     else if (head === 'externalid') w.externalId = clear(o, text(o.value, 'externalId') ?? null);
     else if (head === 'displayname') w.displayName = clear(o, text(o.value, 'displayName') ?? null);
+    else if (head === 'title') (w.work ??= {}).title = clear(o, text(o.value, 'title') ?? null);
+    else if (o.path === 'enterprise:department') (w.work ??= {}).department = clear(o, text(o.value, 'department') ?? null);
+    else if (o.path === 'enterprise') { const d = isObj(o.value) ? text(field(o.value, 'department'), 'department') : undefined; if (o.op === 'remove') (w.work ??= {}).department = null; else if (d !== undefined) (w.work ??= {}).department = d; }
+    else if (head === 'phonenumbers') {
+      const type = o.filter?.attr === 'type' ? o.filter.value.toLowerCase() : null, k = type === 'work' ? 'phone' as const : type === 'mobile' ? 'mobile' as const : null;
+      if (!o.filter && !sub) w.work = { ...w.work, ...(o.op === 'remove' ? { phone: null, mobile: null } : o.op === 'add' ? Object.fromEntries(Object.entries(phonesFrom(o.value)).filter(([, v]) => v)) : phonesFrom(o.value)) };
+      else if (k && (!sub || sub === 'value')) (w.work ??= {})[k] = clear(o, text(isObj(o.value) ? field(o.value, 'value') : o.value, 'phoneNumbers.value') ?? null);
+    }
+    else if (head === 'addresses') {
+      const mine = !o.filter || (o.filter.attr === 'type' && o.filter.value.toLowerCase() === 'work'), part = PLACE[sub];
+      if (mine && !sub) w.work = { ...w.work, ...(o.op === 'remove' ? Object.fromEntries(Object.values(PLACE).map((k) => [k, null])) : placeFrom(o.value)) };
+      else if (mine && part) (w.work ??= {})[part] = clear(o, text(o.value, `addresses.${sub}`) ?? null);
+    }
     else if (head === 'name') { if (sub) { const k = NAME[sub]; if (k) w[k] = clear(o, text(o.value, `name.${sub}`) ?? null); } else if (isObj(o.value)) for (const [k, v] of Object.entries(o.value)) { const n = NAME[k.toLowerCase()]; if (n) w[n] = text(v, `name.${k}`) ?? null; } }
     else if (head === 'emails') {
       // Galley keeps one address. Changes to a home or other address are not about it.
@@ -113,6 +149,8 @@ function wantFromPatch(body: unknown): Want {
 }
 const nameOf = (x: Pick<ScimRow, 'displayName' | 'formattedName' | 'givenName' | 'familyName' | 'userName'>) => x.displayName ?? x.formattedName ?? ([x.givenName, x.familyName].filter(Boolean).join(' ') || x.userName);
 
+/** A directory's own ways of saying where someone works, merged with what was there. A cleared detail is removed. */
+const mergeWork = (old: ScimWork, w?: Work): ScimWork => Object.fromEntries(Object.entries({ ...old, ...w }).filter(([, v]) => v)) as ScimWork;
 /** Refuses an address that another person here, or another company, already has. The message does not say which. */
 async function assertEmailFree(tx: Tx, tenantId: string, email: string, self?: string) {
   const [u] = await tx.select({ id: t.users.id }).from(t.users).where(and(eq(t.users.email, email), ...(self ? [ne(t.users.id, self)] : []))), [d] = await tx.select().from(t.ssoDomains).where(eq(t.ssoDomains.domain, domainOf(email)));
@@ -137,7 +175,7 @@ async function setActive(tx: Tx, who: DirectoryActor, u: UserRow, active: boolea
   return n!;
 }
 async function change(tx: Tx, who: DirectoryActor, u: UserRow, x: ScimRow | null, w: Want): Promise<void> {
-  const old = x ?? { userName: u.email, externalId: null, displayName: null, givenName: null, familyName: null, formattedName: null }, next = { userName: w.userName ?? old.userName, externalId: w.externalId === undefined ? old.externalId : w.externalId, displayName: w.displayName === undefined ? old.displayName : w.displayName, givenName: w.givenName === undefined ? old.givenName : w.givenName, familyName: w.familyName === undefined ? old.familyName : w.familyName, formattedName: w.formattedName === undefined ? old.formattedName : w.formattedName };
+  const old = x ?? { userName: u.email, externalId: null, displayName: null, givenName: null, familyName: null, formattedName: null, work: {} }, work = mergeWork(old.work, w.work), worked = canonicalJson(work) !== canonicalJson(old.work), next = { userName: w.userName ?? old.userName, externalId: w.externalId === undefined ? old.externalId : w.externalId, displayName: w.displayName === undefined ? old.displayName : w.displayName, givenName: w.givenName === undefined ? old.givenName : w.givenName, familyName: w.familyName === undefined ? old.familyName : w.familyName, formattedName: w.formattedName === undefined ? old.formattedName : w.formattedName };
   if (next.userName.toLowerCase() !== old.userName.toLowerCase()) await assertUserNameFree(tx, u.tenantId, next.userName, u.id);
   // Where the directory uses the address as the user name and sends no other, a new user name is a new address.
   let email = (w.email ?? (u.email === old.userName.toLowerCase() && isEmail(next.userName) ? next.userName : u.email)).toLowerCase();
@@ -146,7 +184,7 @@ async function change(tx: Tx, who: DirectoryActor, u: UserRow, x: ScimRow | null
   if (email !== u.email) { if (!isEmail(email)) throw bad('That is not a valid email address.'); await assertEmailFree(tx, u.tenantId, email, u.id); }
   const named = (['displayName', 'givenName', 'familyName', 'formattedName'] as const).some((k) => next[k] !== old[k]), name = named ? nameOf(next) : u.name;
   const touched = named || (['userName', 'externalId'] as const).some((k) => next[k] !== old[k]);
-  if (!x || touched || email !== u.email) await tx.insert(t.scimUsers).values({ userId: u.id, tenantId: u.tenantId, ...next }).onConflictDoUpdate({ target: t.scimUsers.userId, set: { ...next, updatedAt: new Date() } });
+  if (!x || touched || worked || email !== u.email) await tx.insert(t.scimUsers).values({ userId: u.id, tenantId: u.tenantId, ...next, work }).onConflictDoUpdate({ target: t.scimUsers.userId, set: { ...next, work, updatedAt: new Date() } });
   if (name !== u.name || email !== u.email) await tx.update(t.users).set({ name, email }).where(eq(t.users.id, u.id));
   const from = { name: u.name, email: u.email, ...old }, to = { name, email, ...next }, pick = (o: typeof from | typeof to) => Object.fromEntries((['name', 'email', 'userName', 'externalId', 'displayName', 'givenName', 'familyName', 'formattedName'] as const).filter((k) => from[k] !== to[k]).map((k) => [k, o[k]]));
   if (Object.keys(pick(to)).length) await audit(tx, who, 'user.updated', { type: 'user', id: u.id }, { name, from: pick(from), to: pick(to) });
@@ -154,14 +192,16 @@ async function change(tx: Tx, who: DirectoryActor, u: UserRow, x: ScimRow | null
 }
 
 export class ScimService {
-  constructor(private db: Db, private base: string) {}
+  constructor(private db: Db, private base: string, /** Told about every person the directory adds or changes, inside the same transaction. */ private onPerson: (tx: Tx, who: DirectoryActor, u: { id: string; email: string; name: string; active: boolean; work: ScimWork }) => Promise<void> = async () => {}) {}
+  private async tell(tx: Tx, who: DirectoryActor, id: string, gone = false) { const [r] = await tx.select().from(t.users).innerJoin(t.scimUsers, eq(t.scimUsers.userId, t.users.id)).where(eq(t.users.id, id)); if (r) await this.onPerson(tx, who, { id, email: r.users.email, name: r.users.name, active: !gone && !r.users.disabled, work: r.scim_users.work }); }
   private write<T>(who: DirectoryActor, f: (tx: Tx) => Promise<T>): Promise<T> { return this.db.transaction(async (tx) => { await lockPeople(tx, who.tenantId); return f(tx); }); }
   private at = (d: Date) => d.toISOString();
   private async userViews(db: Db | Tx, rows: { u: UserRow; x: ScimRow | null }[]) {
     const list = rows.length ? await db.select({ user: t.scimMembers.userId, id: t.scimGroups.id, name: t.scimGroups.displayName }).from(t.scimMembers).innerJoin(t.scimGroups, eq(t.scimGroups.id, t.scimMembers.groupId)).where(inArray(t.scimMembers.userId, rows.map((r) => r.u.id))).orderBy(asc(t.scimGroups.displayName)) : [];
     return rows.map(({ u, x }) => {
       const name = defined({ formatted: x?.formattedName ?? undefined, givenName: x?.givenName ?? undefined, familyName: x?.familyName ?? undefined });
-      return defined({ schemas: [S.user], id: u.id, externalId: x?.externalId ?? undefined, userName: x?.userName ?? u.email, name: Object.keys(name).length ? name : { formatted: u.name }, displayName: x?.displayName ?? u.name, active: !u.disabled, emails: [{ value: u.email, type: 'work', primary: true }], groups: list.filter((g) => g.user === u.id).map((g) => ({ value: g.id, display: g.name, $ref: `${this.base}/Groups/${g.id}` })), meta: { resourceType: 'User', created: this.at(u.createdAt), lastModified: this.at(x?.updatedAt ?? u.createdAt), location: `${this.base}/Users/${u.id}` } });
+      const k = x?.work ?? {}, place = defined({ formatted: k.formatted, streetAddress: k.street, locality: k.city, region: k.region, postalCode: k.postal, country: k.country }), phones = [...(k.phone ? [{ type: 'work', value: k.phone }] : []), ...(k.mobile ? [{ type: 'mobile', value: k.mobile }] : [])];
+      return defined({ schemas: k.department ? [S.user, S.work] : [S.user], id: u.id, externalId: x?.externalId ?? undefined, userName: x?.userName ?? u.email, name: Object.keys(name).length ? name : { formatted: u.name }, displayName: x?.displayName ?? u.name, active: !u.disabled, emails: [{ value: u.email, type: 'work', primary: true }], title: k.title, phoneNumbers: phones.length ? phones : undefined, addresses: Object.keys(place).length ? [{ type: 'work', ...place }] : undefined, [S.work]: k.department ? { department: k.department } : undefined, groups: list.filter((g) => g.user === u.id).map((g) => ({ value: g.id, display: g.name, $ref: `${this.base}/Groups/${g.id}` })), meta: { resourceType: 'User', created: this.at(u.createdAt), lastModified: this.at(x?.updatedAt ?? u.createdAt), location: `${this.base}/Users/${u.id}` } });
     });
   }
   async getUser(tenantId: string, id: string, tx: Db | Tx = this.db) { return (await this.userViews(tx, [await load(tx as Tx, tenantId, id)]))[0]!; }
@@ -179,7 +219,7 @@ export class ScimService {
     return this.write(who, async (tx) => {
       const w = wantFrom(body), tenantId = who.tenantId; if (!w.userName) throw bad('userName is required.');
       const email = (w.email ?? w.userName).toLowerCase(); if (!isEmail(email)) throw bad('Send a work email address, in emails or as the userName.');
-      const row = { userName: w.userName, externalId: w.externalId ?? null, displayName: w.displayName ?? null, givenName: w.givenName ?? null, familyName: w.familyName ?? null, formattedName: w.formattedName ?? null }, name = nameOf(row);
+      const row = { userName: w.userName, externalId: w.externalId ?? null, displayName: w.displayName ?? null, givenName: w.givenName ?? null, familyName: w.familyName ?? null, formattedName: w.formattedName ?? null, work: mergeWork({}, w.work) }, name = nameOf(row);
       // Someone deleted earlier and hired again gets the same account back, with their history.
       const [back] = await tx.select({ u: t.users }).from(t.users).innerJoin(t.scimUsers, eq(t.scimUsers.userId, t.users.id)).where(and(eq(t.users.tenantId, tenantId), eq(t.users.email, email), sql`${t.scimUsers.deletedAt} is not null`));
       await assertUserNameFree(tx, tenantId, w.userName, back?.u.id);
@@ -188,7 +228,7 @@ export class ScimService {
         const [u] = await tx.update(t.users).set({ name, ...(back.u.role === 'super_admin' ? {} : { roleSource: 'directory' as const }) }).where(eq(t.users.id, back.u.id)).returning();
         await audit(tx, who, 'user.returned', { type: 'user', id: u!.id }, { name });
         await applyAccess(tx, who, u!, []);
-        await setActive(tx, who, u!, w.active ?? true);
+        await setActive(tx, who, u!, w.active ?? true); await this.tell(tx, who, u!.id);
         return this.getUser(tenantId, u!.id, tx);
       }
       await assertEmailFree(tx, tenantId, email);
@@ -197,10 +237,11 @@ export class ScimService {
       if (!u) throw new ScimFail(409, 'That email address is already in use.', 'uniqueness');
       await tx.insert(t.scimUsers).values({ userId: u.id, tenantId, ...row });
       await audit(tx, who, 'user.created', { type: 'user', id: u.id }, { name, role: u.role, libraries: u.libraryIds, disabled: off });
+      await this.tell(tx, who, u.id);
       return this.getUser(tenantId, u.id, tx);
     });
   }
-  private update(who: DirectoryActor, id: string, w: Want) { return this.write(who, async (tx) => { const { u, x } = await load(tx, who.tenantId, id); await change(tx, who, u, x, w); return this.getUser(who.tenantId, id, tx); }); }
+  private update(who: DirectoryActor, id: string, w: Want) { return this.write(who, async (tx) => { const { u, x } = await load(tx, who.tenantId, id); await change(tx, who, u, x, w); await this.tell(tx, who, id); return this.getUser(who.tenantId, id, tx); }); }
   async replaceUser(who: DirectoryActor, id: string, body: unknown) { return this.update(who, id, wantFrom(body)); }
   async patchUser(who: DirectoryActor, id: string, body: unknown) { return this.update(who, id, wantFromPatch(body)); }
   /** Switches the account off and hides it from the directory. The row stays, because campaigns and the audit log refer to it. */
@@ -210,6 +251,7 @@ export class ScimService {
       await tx.delete(t.scimMembers).where(eq(t.scimMembers.userId, id)); await tx.delete(t.ssoIdentities).where(eq(t.ssoIdentities.userId, id));
       await tx.insert(t.scimUsers).values({ userId: id, tenantId: u.tenantId, userName: x?.userName ?? u.email, deletedAt: new Date() }).onConflictDoUpdate({ target: t.scimUsers.userId, set: { deletedAt: new Date(), updatedAt: new Date() } });
       await audit(tx, who, 'user.removed_by_directory', { type: 'user', id }, { name: off.name });
+      await this.tell(tx, who, id, true);
     });
   }
 

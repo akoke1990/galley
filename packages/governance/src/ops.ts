@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ElementPatch, MAX_VARIANTS, SegmentSet, findElement, findModule, instantiate, mapElements, mergePatch, nextModuleId, type Doc, type DynamicModule, type ModuleInstance } from '@galley/ast';
+import { ElementPatch, MAX_VARIANTS, SegmentSet, When, findElement, findModule, instantiate, mapElements, mergePatch, nextModuleId, type Doc, type DynamicModule, type ModuleInstance } from '@galley/ast';
 import { GalleyError, type Declined } from './errors.js';
 import { checkTracking, locked, vetPatch, type PolicyContext } from './policy.js';
 import { prohibitedTerms } from './voice.js';
@@ -21,6 +21,7 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('apply_segment_set'), moduleId: z.number().int(), set: SegmentSet, segments: z.array(segmentCopy).default([]) }),
   z.object({ op: z.literal('update_segment'), dynamicId: z.string(), segment: segmentCopy }),
   z.object({ op: z.literal('remove_segment_set'), moduleId: z.number().int() }),
+  z.object({ op: z.literal('set_when'), moduleId: z.number().int(), when: When.nullable().describe('Signatures only: the office countries and dates this part is for. null shows it to everyone, always') }),
 ]);
 export type Op = z.infer<typeof Op>;
 export interface ApplyResult { doc: Doc; applied: string[]; declined: Declined[] }
@@ -30,7 +31,8 @@ const need = (doc: Doc, id: number): ModuleInstance => { const m = findModule(do
 const put = (doc: Doc, m: ModuleInstance): Doc => ({ ...doc, modules: doc.modules.map((x) => (x.id === m.id ? m : x)) });
 
 /** Pure: takes a document and operations, returns the new document plus what was applied and declined. */
-export function applyOps(start: Doc, ops: Op[], ctx: PolicyContext): ApplyResult {
+export function applyOps(start: Doc, ops: Op[], context: PolicyContext): ApplyResult {
+  const ctx = { ...context, channel: start.channel };
   let doc = start;
   const applied: string[] = [], declined: Declined[] = [];
   for (const op of ops) {
@@ -137,7 +139,7 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
         dec.push(...r.declined);
         return mergePatch(e, r.patch);
       });
-      return done(put(doc, { ...merged, ...(m.dynamic ? { dynamic: m.dynamic } : {}), ...(m.variation ? { variation: m.variation } : {}) }), `updated ${m.name} to v${def.version}`, dec);
+      return done(put(doc, { ...merged, ...(m.dynamic ? { dynamic: m.dynamic } : {}), ...(m.variation ? { variation: m.variation } : {}), ...(m.when ? { when: m.when } : {}) }), `updated ${m.name} to v${def.version}`, dec);
     }
     case 'reorder': {
       const ids = doc.modules.map((m) => m.id);
@@ -176,7 +178,7 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
     }
     case 'apply_segment_set': {
       if (!ctx.library.segmentSetsEnabled) throw bad('Segment Sets are not enabled for this library.');
-      if (doc.channel !== 'email') throw bad('Segment Sets apply to emails. Landing pages do not support them.');
+      if (doc.channel !== 'email') throw bad(`Segment Sets apply to emails. ${doc.channel === 'signature' ? 'Signatures' : 'Landing pages'} do not support them.`);
       const m = need(doc, op.moduleId);
       if (m.role !== 'content') return decline(locked(`modules.${m.id}`, `${m.name} cannot be personalized.`));
       const others = new Map(doc.modules.filter((x) => x.dynamic && x.id !== m.id).map((x) => [x.dynamic!.set.id, x.dynamic!.set.segments.length])), total = [...others].reduce((n, [k, v]) => (k === op.set.id ? n : n * v), op.set.segments.length);
@@ -196,6 +198,14 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
       const { dynamic, ...m } = need(doc, op.moduleId);
       if (!dynamic) throw bad(`${m.name} has no Segment Set.`);
       return done(put(doc, m), `${m.name}: removed Segment Set`);
+    }
+    case 'set_when': {
+      if (doc.channel !== 'signature') throw bad('Countries and dates apply to signatures only.');
+      const { when: _old, ...m } = need(doc, op.moduleId), w = op.when;
+      if (!w || !Object.keys(w).length) return done(put(doc, m), `${m.name}: shown to everyone`);
+      if (w.countries && w.others) throw bad('Choose countries or everyone else, not both.');
+      if (w.from && w.to && w.from > w.to) throw bad('The end date is before the start date.');
+      return done(put(doc, { ...m, when: w }), `${m.name}: who and when`);
     }
   }
 }

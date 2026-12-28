@@ -32,7 +32,7 @@ export async function world(opt: { campaigns?: boolean; mcpUrl?: string; /** Als
   };
   try { await runMigrations(url); } catch (e) { await box.close(); await undo(); throw e; }
   const { db, pool } = connect(url), env: Env = { DATABASE_URL: url, REDIS_URL: '', S3_ENDPOINT: '', S3_BUCKET: '', S3_ACCESS_KEY: '', S3_SECRET_KEY: '', SECRET_KEY: randomBytes(32).toString('hex'), WEB_URL: 'http://localhost:4700', API_URL: `http://localhost:${opt.listen ? await freePort() : 4710}`, MCP_URL: opt.mcpUrl ?? 'http://localhost:4720', SANDBOX_URL: box.url, API_PORT: 0, NODE_ENV: 'test', JOB_PREFIX: 't', LOG_LEVEL: process.env.LOG_LEVEL ?? 'silent' };
-  const jobs: Promise<unknown>[] = [], d: Deps = { db, env, storage: memoryStorage(), queue: { add: async (_n: string, data: { id: string }) => { jobs.push(s.renders.process(data.id).catch(() => undefined)); return undefined as never; } } as Deps['queue'] };
+  const jobs: Promise<unknown>[] = [], d: Deps = { db, env, storage: memoryStorage(), queue: { add: async (n: string, data: { id: string }) => { jobs.push((n === 'signatures' ? s.rollouts : s.renders).process(data.id).catch(() => undefined)); return undefined as never; } } as Deps['queue'] };
   const { app, s } = await buildServer(d);
   let seeded: Seeded;
   try { seeded = (await seed(d, { campaigns: opt.campaigns ?? false }))!; await app.ready(); if (opt.listen) await app.listen({ port: Number(new URL(env.API_URL).port), host: '127.0.0.1' }); } catch (e) { await app.close(); await box.close(); await pool.end(); await undo(); throw e; }
