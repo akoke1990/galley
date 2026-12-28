@@ -1,7 +1,9 @@
 import { aem } from './assets.js';
 import { ajo, braze, eloqua, marketo, sfmc } from './email.js';
 import { ConnectorError } from './http.js';
-import type { AssetConnector, ConnectionConfig, EmailConnector, ProviderId, ReviewConnector, WorkConnector } from './types.js';
+import { gmail } from './gmail.js';
+import { bamboohr } from './people.js';
+import type { AssetConnector, ConnectionConfig, EmailConnector, HrConnector, MailboxConnector, ProviderId, ReviewConnector, WorkConnector } from './types.js';
 import { asana, veeva, workfront } from './work.js';
 
 export * from './types.js';
@@ -9,8 +11,12 @@ export { ConnectorError, clearTokenCache } from './http.js';
 export { startSandbox, sandboxConfig } from './sandbox/server.js';
 export { SANDBOX_PEOPLE, SANDBOX_SSO } from './sandbox/idp.js';
 
-export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean }
-export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }
+export { BAMBOO_FIELDS } from './people.js';
+export { GMAIL_SCOPE } from './gmail.js';
+export { SANDBOX_STAFF } from './sandbox/signatures.js';
+
+export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean; /** Several lines, such as a key file. */ long?: boolean; /** On or off. */ toggle?: boolean; hint?: string }
+export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets' | 'people' | 'mailbox'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }
 const f = (name: string, label: string, o: Omit<FieldMeta, 'name' | 'label'> = {}): FieldMeta => ({ name, label, ...o });
 const client = [f('clientId', 'Client ID', { required: true }), f('clientSecret', 'Client secret', { required: true, secret: true })];
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
@@ -23,6 +29,8 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   workfront: { id: 'workfront', label: 'Adobe Workfront', kind: 'work', needsAuthUrl: true, credentials: client, settings: [f('apiVersion', 'API version'), f('scope', 'OAuth scopes')] },
   asana: { id: 'asana', label: 'Asana', kind: 'work', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [] },
   aem: { id: 'aem', label: 'Adobe Experience Manager Assets', kind: 'assets', needsAuthUrl: false, credentials: [f('accessToken', 'Access token', { required: true, secret: true })], settings: [f('rootFolder', 'Only show this folder')] },
+  bamboohr: { id: 'bamboohr', label: 'BambooHR', kind: 'people', needsAuthUrl: false, credentials: [f('apiKey', 'API key', { required: true, secret: true })], settings: [f('mobile', 'Also read mobile numbers', { toggle: true, hint: 'These are often private. Leave this off unless people expect them in a signature.' })] },
+  gmail: { id: 'gmail', label: 'Gmail signatures', kind: 'mailbox', needsAuthUrl: true, credentials: [f('serviceAccountKey', 'Service account key file (JSON)', { required: true, secret: true, long: true })], settings: [] },
 };
 
 function pick<T>(cfg: ConnectionConfig, kind: ProviderMeta['kind'], table: Partial<Record<ProviderId, (c: ConnectionConfig) => T>>): T {
@@ -37,3 +45,5 @@ export const emailConnector = (cfg: ConnectionConfig): EmailConnector => pick(cf
 export const workConnector = (cfg: ConnectionConfig): WorkConnector => pick(cfg, 'work', { workfront, asana });
 export const reviewConnector = (cfg: ConnectionConfig): ReviewConnector => pick(cfg, 'review', { veeva });
 export const assetConnector = (cfg: ConnectionConfig): AssetConnector => pick(cfg, 'assets', { aem });
+export const hrConnector = (cfg: ConnectionConfig): HrConnector => pick(cfg, 'people', { bamboohr });
+export const mailboxConnector = (cfg: ConnectionConfig): MailboxConnector => pick(cfg, 'mailbox', { gmail });

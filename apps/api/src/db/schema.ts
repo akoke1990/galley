@@ -3,6 +3,9 @@ import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, time
 import type { BrandBook, Condition, Doc, LibraryConfig, ModuleDef, SegmentSet } from '@galley/ast';
 import type { QaReport, Role } from '@galley/governance';
 
+/** The work details Galley keeps from a directory. Nothing about home, pay or birth is ever stored. */
+export type ScimWork = Partial<Record<'title' | 'department' | 'phone' | 'mobile' | 'office' | 'address' | 'country', string>>;
+
 const id = () => text('id').primaryKey().default(sql`replace(gen_random_uuid()::text, '-', '')`);
 const at = (n: string) => timestamp(n, { withTimezone: true });
 const created = () => at('created_at').notNull().defaultNow();
@@ -29,7 +32,7 @@ export const ssoIdentities = pgTable('sso_identities', { tenantId: tenant(), iss
 export const ssoStates = pgTable('sso_states', { stateHash: text('state_hash').primaryKey(), browserHash: text('browser_hash').notNull(), tenantId: tenant(), issuer: text('issuer').notNull(), clientId: text('client_id').notNull(), secret: text('secret').notNull(), next: text('next').notNull(), expiresAt: at('expires_at').notNull() });
 export const scimTokens = pgTable('scim_tokens', { id: id(), tenantId: tenant(), name: text('name').notNull(), tokenHash: text('token_hash').notNull().unique(), createdBy: text('created_by').notNull(), lastUsedAt: at('last_used_at'), revokedAt: at('revoked_at'), createdAt: created() });
 /** What the directory says about a person, kept as it was sent. `deletedAt` hides them from the directory after a DELETE. */
-export const scimUsers = pgTable('scim_users', { userId: text('user_id').primaryKey().references(() => users.id), tenantId: tenant(), userName: text('user_name').notNull(), externalId: text('external_id'), displayName: text('display_name'), givenName: text('given_name'), familyName: text('family_name'), formattedName: text('formatted_name'), deletedAt: at('deleted_at'), updatedAt: at('updated_at').notNull().defaultNow() }, (t) => [uniqueIndex('scim_users_name').on(t.tenantId, sql`lower(${t.userName})`).where(sql`${t.deletedAt} is null`)]);
+export const scimUsers = pgTable('scim_users', { userId: text('user_id').primaryKey().references(() => users.id), tenantId: tenant(), userName: text('user_name').notNull(), externalId: text('external_id'), displayName: text('display_name'), givenName: text('given_name'), familyName: text('family_name'), formattedName: text('formatted_name'), /** Work details for signatures. */ work: jsonb('work').$type<ScimWork>().notNull().default({}), deletedAt: at('deleted_at'), updatedAt: at('updated_at').notNull().defaultNow() }, (t) => [uniqueIndex('scim_users_name').on(t.tenantId, sql`lower(${t.userName})`).where(sql`${t.deletedAt} is null`)]);
 export const scimGroups = pgTable('scim_groups', { id: id(), tenantId: tenant(), displayName: text('display_name').notNull(), externalId: text('external_id'), createdAt: created(), updatedAt: at('updated_at').notNull().defaultNow() }, (t) => [uniqueIndex('scim_groups_name').on(t.tenantId, sql`lower(${t.displayName})`)]);
 export const scimMembers = pgTable('scim_members', { groupId: text('group_id').notNull().references(() => scimGroups.id, { onDelete: 'cascade' }), userId: text('user_id').notNull().references(() => users.id) }, (t) => [primaryKey({ columns: [t.groupId, t.userId] }), index('scim_members_user').on(t.userId)]);
 
