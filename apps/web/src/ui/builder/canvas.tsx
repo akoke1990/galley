@@ -21,10 +21,11 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
     for (const e of d.querySelectorAll<HTMLElement>('[data-g-el]')) { const r = e.getBoundingClientRect(); next[e.dataset.gEl!] = { top: r.top, left: r.left, width: r.width, height: r.height }; }
     setRects(next);
   }, []);
+  const seen = useRef(''), picked = useRef('');
   const ready = useCallback(() => {
     const d = frame.current?.contentDocument; if (!d) return; stop.current?.(); setEditing(null); unsaved.current = null;
     const at = (t: EventTarget | null): Sel | null => { const n = t as HTMLElement | null, e = n?.closest?.<HTMLElement>('[data-g-el]'), m = n?.closest?.<HTMLElement>('[data-g-mod]'); return m ? { moduleId: Number(m.dataset.gMod), ...(e ? { elementId: Number(e.dataset.gEl!.split(':')[1]) } : {}) } : null; };
-    const click = (e: Event) => { if ((e.target as HTMLElement).closest('a,button,summary,input')) e.preventDefault(); if ((e.target as HTMLElement).closest('[contenteditable]')) return; cb.current.onSelect?.(at(e.target)); };
+    const click = (e: Event) => { if ((e.target as HTMLElement).closest('a,button,summary,input')) e.preventDefault(); if ((e.target as HTMLElement).closest('[contenteditable]')) return; const s = at(e.target); picked.current = s ? `${s.moduleId}:${s.elementId ?? ''}` : ''; cb.current.onSelect?.(s); };
     const dbl = (e: Event) => {
       const s = at(e.target); if (!s?.elementId || !cb.current.textOf) return; const cell = d.querySelector<HTMLElement>(`[data-g-el="${s.moduleId}:${s.elementId}"]`)!; if (cell.isContentEditable) return;
       const blocks = cb.current.textOf(s); if (!blocks) { cb.current.onLocked?.(s); return; }
@@ -46,9 +47,13 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
   const quotes = marks.flatMap((m) => (m.quote && m.elementId ? [{ at: { moduleId: m.moduleId, elementId: m.elementId }, quote: m.quote }] : [])), quoted = JSON.stringify(quotes); useEffect(() => { const d = frame.current?.contentDocument; if (d?.body && (quoted !== '[]' || d.getElementById('g-quote'))) underline(d, JSON.parse(quoted) as typeof quotes); }, [quoted, rects]);
   const run = (c: string, v?: string) => frame.current?.contentDocument?.execCommand(c, false, v), src = dark ? html.replaceAll('(prefers-color-scheme:dark)', 'all') : html;
   const rectOf = (s?: Sel | null) => (s ? (s.elementId ? rects[`${s.moduleId}:${s.elementId}`] : undefined) : undefined), sel = rectOf(selected), mod = boxes.find((b) => b.id === selected?.moduleId), hover = over !== null && over !== selected?.moduleId ? boxes.find((b) => b.id === over) : undefined, bad = flag && (rectOf(flag) ?? boxes.find((b) => b.id === flag.moduleId)), k = fit && space ? Math.min(1, space / width) : 1;
-  // Choosing a section in the outline brings it into view. Anything already on screen stays put.
-  const to = sel ?? mod, want = selected ? `${selected.moduleId}:${selected.elementId ?? ''}` : '', seen = useRef('');
-  useEffect(() => { if (!want || !to || seen.current === want) { if (!want) seen.current = ''; return; } seen.current = want; const f = frame.current!.getBoundingClientRect(), top = f.top + to.top * k; if (top + to.height * k < 180 || top > innerHeight - 120) scrollBy({ top: top - 200, behavior: calm() ? 'auto' : 'smooth' }); }, [want, to, k]);
+  // Choosing a section in the outline brings it into view. Anything already on screen stays put. A choice made on the page itself waits, because moving the page would make the second click of a double-click miss.
+  const to = sel ?? mod, want = selected ? `${selected.moduleId}:${selected.elementId ?? ''}` : '';
+  useEffect(() => {
+    if (!want || !to || seen.current === want) { if (!want) seen.current = ''; return; } seen.current = want;
+    const show = () => { const f = frame.current?.getBoundingClientRect(); if (!f || seen.current !== want) return; const top = f.top + to.top * k; if (top + to.height * k < 180 || top > innerHeight - (innerWidth < 1024 ? 190 : 120)) scrollBy({ top: top - 200, behavior: calm() ? 'auto' : 'smooth' }); };
+    if (picked.current === want) setTimeout(show, 360); else show(); picked.current = '';
+  }, [want, to, k]);
   const tab = 'absolute rounded-md px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white', bar = 'absolute z-10 flex items-center gap-0.5 rounded-xl bg-sheet p-1 shadow-lift motion-safe:animate-pop';
   return <div ref={room} className="w-full"><div className={`paper mx-auto ${className}`} style={{ width: width * k, height: height * k }} data-testid="canvas"><div className="relative origin-top-left" style={{ width, height, ...(k < 1 ? { transform: `scale(${k})` } : {}) }}>
     <iframe ref={frame} title={title} srcDoc={src} sandbox="allow-same-origin" onLoad={ready} className="block border-0" style={{ width, height, pointerEvents: dropping ? 'none' : undefined }} />
@@ -77,6 +82,11 @@ function underline(d: Document, list: { at: Sel; quote: string }[]) {
   if (found.length) all.set('galley', new w.Highlight(...found));
 }
 /** Brings the choices on screen without moving a page that already shows them. */
-const reveal = (el: HTMLElement | null) => { if (el) requestAnimationFrame(() => el.isConnected && el.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' })); };
+/** Brings a card into view. The page may still be finding its height when the card appears, so it looks again until things settle, and stops as soon as the person scrolls, taps or types. */
+const reveal = (el: HTMLElement | null) => {
+  if (!el) return; let mine = true; const events = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const, stop = () => { mine = false; for (const e of events) removeEventListener(e, stop, true); };
+  const look = () => { if (mine && el.isConnected) el.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); };
+  for (const e of events) addEventListener(e, stop, { capture: true, passive: true }); requestAnimationFrame(look); setTimeout(look, 350); setTimeout(() => { look(); stop(); }, 800);
+};
 /** The place a section would land. The page opens to make room for it, and the places below move down with their sections. */
 function Drop({ box, shift, onOver }: { box: Box; shift: number; onOver: (id: number | null) => void }) { const { setNodeRef, isOver } = useDroppable({ id: `drop:${box.id}` }); useEffect(() => { if (!isOver) return; onOver(box.id); return () => onOver(null); }, [isOver, box.id, onOver]); return <div ref={setNodeRef} className="absolute inset-x-0 z-20" style={{ top: box.top - 22 + shift, height: isOver ? 44 + GAP : 44 }}>{isOver ? <div className="absolute inset-x-2 flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-act bg-act-wash font-semibold text-act-dark motion-safe:animate-pop" style={{ top: 28, height: GAP - 12 }}><Icon n="plus" size={15} /><span>Place here</span></div> : <div className="absolute inset-x-0 top-[21px] h-0.5 rounded-full bg-act-line" />}</div>; }
