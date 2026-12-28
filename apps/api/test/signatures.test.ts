@@ -11,7 +11,7 @@ import { OutlookService } from '../src/services/outlook.js';
 import { fingerprint } from '../src/services/rollouts.js';
 import { clientName, outlookScript, signInLibrary } from '../src/services/outlook-script.js';
 import { localImages } from '../src/services/signatures.js';
-import { hasLeft, mailOf, matches, personOf, type Person } from '../src/services/people-plan.js';
+import { countryCode, hasLeft, mailOf, matches, personOf, type Person } from '../src/services/people-plan.js';
 import type { SourceRecord } from '../src/db/signatures.js';
 import { world, type Call, type World } from './helpers.js';
 
@@ -94,6 +94,9 @@ describe('people', () => {
     expect((await find('ingrid.solheim'))).toMatchObject({ mail: { system: 'microsoft' } }); expect(Object.keys((await brand('GET', '/v1/people/settings')).body.data.synced_at).sort()).toEqual(['entra', 'google', 'hr']);
     expect((await find('priyanka.raghunathan-whitcombe')).missing_from_source).toBe(false); expect((await w.pool.query('select sources::text x from employees')).rows.map((r) => r.x).join()).not.toMatch(/555 010 0000|Private Lane|CC-91|private@home/);
   });
+  it('announces only what a signature would show, and still notes that the source knows them', async () => {
+    await box('/googledirectory/_person', { employeeId: '104', organizations: [{ title: 'Another title', department: 'Client Service', location: 'Boston', primary: true }] }); const title = (await find('leo.tan')).facts.title, g = await read(google); expect(g['leo.tan']).toMatchObject({ kind: 'link', fields: [] }); expect((await find('leo.tan')).facts.title).toBe(title); expect((await read(google))['leo.tan'].kind).toBe('same');
+  });
   it('takes the mail system from a person, then a rule, then the sources', async () => {
     const id = (await find('tomek.zielinski') ?? await find('tomasz.zielinski')).id, mail = async () => (await brand('GET', `/v1/people/${id}`)).body.data.mail; expect(await mail()).toMatchObject({ system: 'google', from: 'google' });
     expect((await brand('PATCH', '/v1/people/settings', { mail_rules: [{ system: 'microsoft', match: { offices: ['Toronto'], domains: ['acme.example'] } }] })).status).toBe(200); expect(await mail()).toMatchObject({ system: 'microsoft', from: 'rule' });
@@ -108,6 +111,7 @@ describe('people', () => {
   });
 });
 
+it('gives a country the code in use today, not a retired one with the same name', () => { expect(['United Kingdom', 'France', 'Germany', 'fr', 'Nowhere'].map(countryCode)).toEqual(['GB', 'FR', 'DE', 'FR', '']); });
 describe('several sources about one person', () => {
   const rec = (active: boolean, o: Partial<SourceRecord> = {}): SourceRecord => ({ key: 'k', active, at: '', facts: {}, ...o }), nobody = { facts: {}, country: '', groups: [] };
   it('counts a switched-off account as leaving only when no other directory still has them', () => {

@@ -6,7 +6,7 @@ import { SOURCES, type Correction, type MailRule, type MailSystem, type Office, 
 export interface PersonRow { id: string; email: string; sources: Partial<Record<Source, SourceRecord>>; edits: Partial<Record<PersonField, Correction>>; photoId: string | null; mailSystem?: MailSystem | null; leftAt: Date | null }
 /** One person as a source describes them. A fact left out is unknown and changes nothing; an empty one clears it. */
 export interface Incoming { key: string | null; email: string; /** null when the source did not say. */ active: boolean | null; facts: SourceFacts }
-export type ChangeKind = 'new' | 'update' | 'left' | 'back' | 'missing' | 'same' | 'problem';
+export type ChangeKind = 'new' | 'update' | /** The source now vouches for this person, but nothing anyone would see changes. */ 'link' | 'left' | 'back' | 'missing' | 'same' | 'problem';
 export interface Change { kind: ChangeKind; id: string | null; email: string; name: string; fields: { field: string; from: string; to: string }[]; note?: string; next?: { email: string; record: SourceRecord } }
 
 export const isEmail = (v: string) => v.length <= 254 && /^[^\s@<>"',;:\\()[\]]+@(?:[a-z0-9-]+\.)+[a-z0-9-]{2,}$/i.test(v);
@@ -14,7 +14,7 @@ const LIMITS: Partial<Record<string, number>> = { address: 240, booking: 500, li
 export const cleanFact = (k: string, v: string) => tidy(v, LIMITS[k] ?? 160);
 
 const REGION = new Intl.DisplayNames(['en'], { type: 'region' }), CODES = new Map<string, string>();
-for (const a of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') for (const b of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { const n = REGION.of(a + b); if (n && n !== a + b && !/^Unknown/.test(n)) CODES.set(n.toLowerCase(), a + b); }
+for (const a of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') for (const b of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { const n = REGION.of(a + b); if (n && n !== a + b && /* An old code such as DD shares its name with the one in use. */ new Intl.Locale(`und-${a}${b}`).region === a + b && !/^Unknown/.test(n)) CODES.set(n.toLowerCase(), a + b); }
 for (const [n, c] of [['usa', 'US'], ['united states of america', 'US'], ['uk', 'GB'], ['great britain', 'GB'], ['england', 'GB'], ['deutschland', 'DE']] as const) CODES.set(n, c);
 /** "Germany", "germany" and "DE" all become "DE". Anything else is not a country. */
 export function countryCode(v: string): string { const s = v.trim(); return CODES.get(s.toLowerCase()) ?? (/^[a-z]{2}$/i.test(s) && [...CODES.values()].includes(s.toUpperCase()) ? s.toUpperCase() : ''); }
@@ -51,6 +51,8 @@ export function personOf(r: PersonRow, offices: Office[], scimGroups: string[] =
 
 /** The database keeps facts in an order of its own, so changes are always listed in this one. */
 const ORDER = [...Object.keys(PERSON_FIELDS), 'country', 'groups', 'mail'];
+/** What a signature would use, in the same words an import speaks in. */
+const seen = (r: PersonRow): Record<string, unknown> => { const p = personOf(r, []); return { ...p.facts, country: p.country, groups: p.groups, mail: p.mail.system ?? '' }; };
 const show = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '');
 const ACCOUNTS: Source[] = ['entra', 'google', 'scim'];
 /**
@@ -86,11 +88,14 @@ export function planPeople(rows: PersonRow[], incoming: Incoming[], source: Sour
     taken.add(address);
     const old = row?.sources[source], facts: SourceFacts = { ...old?.facts };
     for (const [k, v] of Object.entries(p.facts)) { if (Array.isArray(v) ? !v.length : !v) delete (facts as Record<string, unknown>)[k]; else (facts as Record<string, unknown>)[k] = v; }
-    const active = p.active ?? old?.active ?? true, fields = [...new Set([...Object.keys(old?.facts ?? {}), ...Object.keys(facts)])].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).flatMap((k) => { const a = show((old?.facts as Record<string, unknown>)?.[k]), b = show((facts as Record<string, unknown>)[k]); return a === b ? [] : [{ field: k, from: a, to: b }]; });
+    const active = p.active ?? old?.active ?? true, record: SourceRecord = { key: p.key ?? old?.key ?? null, active, at: now, facts }, sources = { ...row?.sources, [source]: record };
+    // Compared as a signature would show them, so a value that a stronger source overrules is not announced as a change.
+    const before: Record<string, unknown> = row ? seen(row) : {}, after = seen({ id: '', email: address, edits: {}, photoId: null, leftAt: null, ...row, sources }), fields = [...new Set([...Object.keys(old?.facts ?? {}), ...Object.keys(facts)])].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).flatMap((k) => { const a = show(before[k]), b = show(after[k]); return a === b ? [] : [{ field: k, from: a, to: b }]; });
+    const differs = !old || old.missing || !!old.key !== !!record.key || canonicalJson(old.facts) !== canonicalJson(facts);
     if (row && address !== row.email) fields.unshift({ field: 'email', from: row.email, to: address });
-    const record: SourceRecord = { key: p.key ?? old?.key ?? null, active, at: now, facts }, was = !!row?.leftAt, will = hasLeft({ ...row?.sources, [source]: record });
+    const was = !!row?.leftAt, will = hasLeft(sources);
     if (!row && !active) continue; // Never had a signature here, and will not need one.
-    out.push({ kind: !row ? 'new' : will && !was ? 'left' : was && !will ? 'back' : fields.length || !old || old.missing ? 'update' : 'same', id: row?.id ?? null, email: address, name, fields, next: { email: address, record } });
+    out.push({ kind: !row ? 'new' : will && !was ? 'left' : was && !will ? 'back' : fields.length || old?.missing ? 'update' : differs || old.active !== active ? 'link' : 'same', id: row?.id ?? null, email: address, name, fields, next: { email: address, record } });
   }
   if (opt.complete) for (const r of rows) {
     const s = r.sources[source]; if (!s || used.has(r.id) || r.leftAt || (s.missing && !opt.missingLeft)) continue;

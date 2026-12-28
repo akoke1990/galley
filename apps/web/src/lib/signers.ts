@@ -5,22 +5,27 @@ import { get } from './api'; import { turn } from './motion';
 /** One person's own signature, drawn by the compiler from the design as it is now. */
 export interface Shown { id: string; name: string; title: string; office: string; country: string; assigned: boolean; missing: PersonField[]; /** The same, with details nobody has to have. */ without: PersonField[]; html: string; text: string; chars: number }
 interface Answer { total: number; save_version: number; people: Shown[] }
-export type SourceName = 'hr' | 'scim' | 'csv' | 'hand' | 'person' | 'admin';
-export interface Signer { id: string; email: string; facts: Partial<Record<PersonField, string>>; country: string; groups: string[]; from: Partial<Record<PersonField | 'country', SourceName>>; sources: SourceName[]; left: boolean; missing_from_source: boolean; pilot: boolean; link_expires_at: string | null; signature: { id: string; name: string } | null; missing: PersonField[] }
-export const SHOW = { active: 'Everyone', unassigned: 'No signature', incomplete: 'Missing details', pilot: 'Pilot group', missing: 'Not in HR any more', left: 'Left' } as const;
+export type MailSystem = 'google' | 'microsoft';
+export interface Mail { system: MailSystem | null; from: string | null; /** Two sources name different systems, so someone has to choose. */ clash: boolean }
+/** The company account, and the mail program that comes with it. */
+export const SYSTEM: Record<MailSystem, string> = { google: 'Google', microsoft: 'Microsoft 365' }, MAIL: Record<MailSystem, string> = { google: 'Gmail', microsoft: 'Outlook' };
+export type SourceName = 'hr' | 'entra' | 'google' | 'scim' | 'csv' | 'hand' | 'person' | 'admin';
+export interface Signer { id: string; email: string; facts: Partial<Record<PersonField, string>>; country: string; groups: string[]; from: Partial<Record<PersonField | 'country', SourceName>>; sources: SourceName[]; left: boolean; missing_from_source: boolean; mail: Mail; pilot: boolean; link_expires_at: string | null; signature: { id: string; name: string } | null; missing: PersonField[] }
+export const SHOW = { active: 'Everyone', unassigned: 'No signature', incomplete: 'Missing details', no_mail: 'No mail system', pilot: 'Pilot group', missing: 'No longer listed', left: 'Left' } as const;
 export type Show = keyof typeof SHOW;
 export interface SignersMeta { total: number; counts: Record<Show, number>; page: number; page_size: number }
 export interface Office { name: string; address: string; country: string }
-export interface PeopleSettings { offices: Office[]; self_fields: PersonField[]; self_field_options: PersonField[]; hr_synced_at: string | null; directory_people: number; csv_columns: string[]; outlook: { directoryId: string; clientId: string } | null; outlook_ready: boolean; choices: Record<'departments' | 'offices' | 'countries' | 'groups', string[]> }
-export interface SignatureRow { id: string; name: string; status: 'draft' | 'in_review' | 'approved' | 'deployed'; library_id: string; library: string; updated_at: string; content_hash: string; save_version: number; people: number; /** Why an approved one still cannot go out. */ blocked: string | null; waiting_on: string | null; released: { at: string; current: boolean } | null; outlook: { at: string; current: boolean } | null }
+export interface PeopleSettings { offices: Office[]; self_fields: PersonField[]; self_field_options: PersonField[]; /** When each source was last read in full. */ synced_at: Partial<Record<SourceName, string>>; mail_rules: MailRule[]; directory_people: number; csv_columns: string[]; outlook: { directoryId: string; clientId: string } | null; outlook_ready: boolean; outlook_sandbox: boolean; outlook_script: string | null; sandbox_outlook: string | null; choices: Record<'domains' | 'departments' | 'offices' | 'countries' | 'groups', string[]> }
+export interface SignatureRow { id: string; name: string; status: 'draft' | 'in_review' | 'approved' | 'deployed'; library_id: string; library: string; updated_at: string; content_hash: string; save_version: number; people: number; /** Why an approved one still cannot go out. */ blocked: string | null; waiting_on: string | null; released: { at: string; current: boolean } | null }
 export type Match = Partial<Record<'departments' | 'offices' | 'countries' | 'groups', string[]>>;
+export interface MailRule { system: MailSystem; match: Match & { domains?: string[] } }
 
 export const labels = (f: PersonField[]) => f.map((x) => PERSON_FIELDS[x].toLowerCase()).join(', ');
 export const initials = (n: string) => n.split(/[\s-]+/).map((x) => x[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
 const REGION = typeof Intl !== 'undefined' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
 export const countryName = (c: string) => { try { return REGION?.of(c) ?? c; } catch { return c; } };
 /** Every country the browser can name, by name. */
-export const countries = (): { code: string; name: string }[] => { const out: { code: string; name: string }[] = []; for (const a of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') for (const b of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { const code = a + b, name = countryName(code); if (name !== code && !/^(EU|EZ|UN|XA|XB|QO|ZZ)$/.test(code)) out.push({ code, name }); } return out.filter((x, i) => out.findIndex((y) => y.name === x.name) === i).sort((p, q) => p.name.localeCompare(q.name)); };
+export const countries = (): { code: string; name: string }[] => { const out: { code: string; name: string }[] = []; for (const a of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') for (const b of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { const code = a + b, name = countryName(code); if (name !== code && new Intl.Locale(`und-${code}`).region === code && !/^(EU|EZ|UN|XA|XB|QO|ZZ)$/.test(code)) out.push({ code, name }); } return out.filter((x, i) => out.findIndex((y) => y.name === x.name) === i).sort((p, q) => p.name.localeCompare(q.name)); };
 
 const PAGE = 40;
 /**
