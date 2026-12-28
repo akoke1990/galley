@@ -131,7 +131,7 @@ Galley writes the signature of each person's main address through [`users.settin
 
 That scope is the narrowest that can change a signature. It cannot read, send or delete mail, but it does cover other basic mail settings, such as filters, for every user in the domain. Treat the key like an admin password. Galley stores it encrypted, never shows it again, and uses it only to read and write signatures.
 
-- The signature a person had is saved before the first overwrite and never replaced. **Put earlier signatures back** restores it, for one person or all.
+- The signature a person had is saved before Galley first writes. If they later write their own in Gmail, the next rollout saves that one instead before it writes. **Put earlier signatures back** restores what was saved, for one person or all, and leaves alone anyone who has changed theirs since.
 - **Try again** repeats only the mailboxes that failed.
 - Gmail accepts 10,000 characters. People whose signature is longer are held back.
 

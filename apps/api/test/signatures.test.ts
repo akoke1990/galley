@@ -197,13 +197,21 @@ describe('rolling out', () => {
   });
   it('is not fooled by the way the mail service rewrites HTML', async () => {
     expect((await states())['amara.osei'].gmail.state).toBe('current'); const c = await brand('POST', '/v1/signatures/check', {}); await settled(c.body.data.id); expect((await states())['amara.osei'].gmail.state).toBe('current');
-    await box('/gmail/_edit', { email: 'amara.osei@acme.example', signature: '<div>Something else</div>' }); await settled((await brand('POST', '/v1/signatures/check', {})).body.data.id); expect((await states())['amara.osei'].gmail.state).toBe('changed'); expect((await states())['leo.tan'].gmail.state).toBe('current');
+    const ours = await mailbox('amara.osei'); await box('/gmail/_edit', { email: 'amara.osei@acme.example', signature: '<div>Something else</div>' }); await settled((await brand('POST', '/v1/signatures/check', {})).body.data.id); expect((await states())['amara.osei'].gmail.state).toBe('changed'); expect((await states())['leo.tan'].gmail.state).toBe('current'); await box('/gmail/_edit', { email: 'amara.osei@acme.example', signature: ours });
     expect(fingerprint('<div dir="ltr"><b>A</b> <a href="https://x.example">L</a></div>')).toBe(fingerprint('<table><tr><td>A&nbsp;<a href="https://x.example/">L</a></td></tr></table>')); expect(fingerprint('<a href="https://x.example">L</a>')).not.toBe(fingerprint('<a href="https://y.example">L</a>'));
   });
   it('keeps the very first signature through later rollouts, encrypted, and puts it back', async () => {
     const r = await roll('everyone'); expect(r.results.filter((x: any) => x.status === 'done').length).toBeGreaterThan(5); await roll('pilot');
     const rows = (await w.pool.query('select original from signature_mailboxes where original is not null')).rows; expect(rows.length).toBeGreaterThan(2); expect(rows.map((x) => x.original).join()).not.toContain('old signature');
     const id = (await find('amara.osei')).id; await settled((await brand('POST', '/v1/signatures/restore', { system: 'google', people: [id] })).body.data.id); expect(await mailbox('amara.osei')).toContain('My own old signature'); expect((await states())['amara.osei'].gmail).toMatchObject({ state: 'restored', restorable: false });
+  });
+  it('never destroys a signature someone wrote themselves after a rollout', async () => {
+    const id = (await find('amara.osei')).id, back = async () => settled((await brand('POST', '/v1/signatures/restore', { system: 'google', people: [id] })).body.data.id); await roll('pilot');
+    await box('/gmail/_edit', { email: 'amara.osei@acme.example', signature: '<div>Written by me later</div>' });
+    // Putting the older one back would lose the newer one, so nothing is written and the result says so.
+    const left = (await back()).results[0]; expect(left).toMatchObject({ status: 'skipped' }); expect(left.message).toContain('Left alone'); expect(await mailbox('amara.osei')).toContain('Written by me later'); expect((await states())['amara.osei'].gmail).toMatchObject({ state: 'changed', restorable: true });
+    // A rollout does write, and first saves the newer one. Sending twice must not take Galley's own signature for theirs.
+    await roll('pilot'); await roll('pilot'); expect(await mailbox('amara.osei')).toContain('Amara Osei'); expect((await back()).results[0].status).toBe('done'); expect(await mailbox('amara.osei')).toContain('Written by me later');
   });
   it('restores someone who has left, and never writes a new signature for them', async () => {
     const id = (await find('gabriel.nwosu')).id; await brand('PATCH', `/v1/people/${id}`, { left: true }); expect((await states())['gabriel.nwosu']).toMatchObject({ left: true, gmail: { restorable: true } });

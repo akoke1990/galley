@@ -115,8 +115,8 @@ export class RolloutService {
     return { ...r, held };
   }
   /**
-   * Undoes what Galley did. In Gmail that writes back what was in the mailbox before Galley first changed it, also for
-   * people who have left. In Outlook nothing was ever written, so Galley only stops handing the signature out.
+   * Undoes what Galley did. In Gmail that writes back what the person last had themselves, also for people who have
+   * left, and leaves alone whoever has changed their signature since. In Outlook nothing was ever written, so Galley only stops handing the signature out.
    */
   async restore(actor: Actor, system: MailSystem, ids: string[] | 'everyone', connectionId?: string): Promise<Rollout> {
     authorize(actor, 'signature.rollout');
@@ -215,7 +215,10 @@ export class RolloutService {
     const [have] = await db.select().from(t.signatureMailboxes).where(mine), now = new Date();
     if (r.audience === 'restore') {
       if (!have || have.original === null) return skip('There is no earlier signature to put back.');
-      const original = decrypt(have.original, env.SECRET_KEY); await box.write(x.row.email, original);
+      const original = decrypt(have.original, env.SECRET_KEY), there = fingerprint((await box.read(x.row.email)).html);
+      // Someone who has written their own since keeps it. Putting the older one back would destroy the only copy of the newer.
+      if (there !== have.storedPrint && there !== fingerprint(original)) { await db.update(t.signatureMailboxes).set({ drifted: true, checkedAt: now }).where(mine); return skip('Left alone: this signature was changed in the mailbox after Galley wrote it.'); }
+      await box.write(x.row.email, original);
       // The mailbox holds it again, so Galley has no reason to keep a copy. The next rollout makes a fresh one.
       await db.update(t.signatureMailboxes).set({ original: null, originalAt: null, releaseId: null, sentHash: null, storedPrint: null, appliedAt: null, drifted: false, restoredAt: now }).where(mine);
       return { status: 'done', message: null };
@@ -230,9 +233,14 @@ export class RolloutService {
     if (!this.mayUseLocal(conn) && localImages(s.html, env.API_URL)) return { status: 'failed', message: localRefusal().message };
     if (s.html.length > box.maxChars) return { status: 'failed', message: `This signature is longer than ${box.maxChars.toLocaleString('en-US')} characters. Shorten this person’s details or the design.` };
     if (!have || have.original === null) {
-      // Kept, and committed, before anything is written. Never replaced: on a retry the mailbox may already hold Galley's own signature.
+      // Kept, and committed, before anything is written.
       const original = encrypt((await box.read(x.row.email)).html, env.SECRET_KEY);
       await db.insert(t.signatureMailboxes).values({ tenantId: r.tenantId, employeeId, service: serviceOf(conn), original, originalAt: now }).onConflictDoUpdate({ target: [t.signatureMailboxes.employeeId, t.signatureMailboxes.service], set: { original, originalAt: now }, setWhere: isNull(t.signatureMailboxes.original) });
+    } else {
+      // Someone may have written their own since. That is what they would want back, so it is kept in place of the older one.
+      // Galley's own signature is never taken for theirs, also when a server stopped after writing and before noting it.
+      const { html } = await box.read(x.row.email), there = fingerprint(html);
+      if (![have.storedPrint, fingerprint(s.html), fingerprint(decrypt(have.original, env.SECRET_KEY))].includes(there)) await db.update(t.signatureMailboxes).set({ original: encrypt(html, env.SECRET_KEY), originalAt: now }).where(mine);
     }
     const stored = await box.write(x.row.email, s.html), storedPrint = fingerprint(stored.html), same = storedPrint === fingerprint(s.html);
     await db.update(t.signatureMailboxes).set({ releaseId: release.id, sentHash: sha256(s.html), storedPrint, appliedAt: now, checkedAt: now, drifted: false, restoredAt: null }).where(mine);
