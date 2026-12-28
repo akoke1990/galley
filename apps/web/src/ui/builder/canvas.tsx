@@ -64,7 +64,7 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
   const tight = !!space && (space - width * k) / 2 < 4 && innerWidth < 640, bar = 'flex items-center gap-0.5 rounded-xl bg-sheet p-1 shadow-lift motion-safe:animate-pop';
   return <div ref={room} className="w-full"><div className={`paper relative mx-auto ${className}`} style={{ width: width * k, height: height * k }} data-testid="canvas">
     {/* Outside the scaled page, because something sticky inside a scaled box sticks in the wrong place. */}
-    {mod && tools && !editing && !dropping && (tight ? <div className="absolute z-10 grid size-8 place-items-center rounded-full bg-sheet shadow-lift" style={{ top: mod.top * k + 8, left: width * k - 16 }}>{tools(mod, true)}</div>
+    {mod && tools && !editing && !dropping && !(red && tight) && (tight ? <div className="absolute z-10 grid size-8 place-items-center rounded-full bg-sheet shadow-lift" style={{ top: mod.top * k + 8, left: width * k - 16 }}>{tools(mod, true)}</div>
       : <div className="pointer-events-none absolute z-10" style={{ top: mod.top * k, height: mod.height * k, left: width * k + 8 }}><div className={`${bar} pointer-events-auto sticky top-[calc(var(--head,0px)+8px)] flex-col lg:top-[calc(var(--head,0px)+var(--bar,0px)+8px)]`}>{tools(mod, false)}</div></div>)}
     <div className="relative origin-top-left" style={{ width, height, ...(k < 1 ? { transform: `scale(${k})` } : {}) }}>
     <iframe ref={frame} title={title} srcDoc={src} sandbox="allow-same-origin" onLoad={ready} className="block border-0" style={{ width, height, pointerEvents: dropping ? 'none' : undefined }} />
