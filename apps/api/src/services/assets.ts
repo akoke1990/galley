@@ -1,11 +1,12 @@
 import { lookup } from 'node:dns/promises';
+import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { request as httpsRequest } from 'node:https';
 import { and, desc, eq, ilike, or, isNull, sql } from 'drizzle-orm';
 import { imageSize } from 'image-size';
 import { GalleyError, authorize, type Actor } from '@galley/governance';
 import type { Deps } from '../deps.js';
-import { t } from '../db/index.js';
+import { t, type Tx } from '../db/index.js';
 import { hashToken, newToken } from '../crypto.js';
 import { audit } from './audit.js';
 import { loadEmail } from './documents.js';
@@ -80,6 +81,14 @@ export class AssetService {
       await audit(tx, actor, 'image.uploaded', { type: 'image', id: row!.id }, { name: row!.name, bytes: row!.bytes, emailId: input.emailId ?? null });
       return row!;
     });
+  }
+  /** For a picture whose owner is not a Galley user, so there is no permission to check here. Callers check instead. Kept out of the gallery by its owner tag. */
+  async storeFor(tx: Tx, tenantId: string, owner: string, body: Buffer): Promise<AssetRow> {
+    const { mime, width, height } = checkImage(body);
+    if (width < 64 || height < 64 || Math.abs(width - height) / Math.max(width, height) > 0.02) throw new GalleyError('VALIDATION', 'Use a square picture of at least 64 by 64 pixels.');
+    const id = randomUUID().replaceAll('-', ''), objectKey = `assets/${tenantId}/${id}`;
+    await this.d.storage.put(objectKey, body, mime);
+    return (await tx.insert(t.assets).values({ id, tenantId, name: 'Portrait', objectKey, mime, width, height, bytes: body.length, alt: '', approved: false, emailId: owner, createdBy: null }).returning())[0]!;
   }
   async upload(actor: Actor, input: { body: Buffer; name: string; alt?: string; emailId?: string; approve?: boolean }) {
     authorize(actor, 'image.upload', 'images:write');

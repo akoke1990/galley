@@ -19,12 +19,13 @@ import { scimRoutes } from './routes/scim.js';
 import { ssoRoutes } from './routes/sso.js';
 import { AssetService, MAX_IMAGE } from './services/assets.js';
 import { DocumentService } from './services/documents.js';
+import { EmployeeService } from './services/employees.js';
 import { ReleaseService } from './services/release.js';
 import { RenderService } from './services/renders.js';
 import { ReviewService } from './services/reviews.js';
 
-export interface Services { d: Deps; actor(req: FastifyRequest): Promise<Actor>; docs: DocumentService; reviews: ReviewService; release: ReleaseService; assets: AssetService; renders: RenderService }
-export function services(d: Deps): Services { const reviews = new ReviewService(d); return { d, actor: (r) => resolveActor(d, r), docs: new DocumentService(d), reviews, release: new ReleaseService(d, reviews), assets: new AssetService(d), renders: new RenderService(d) }; }
+export interface Services { d: Deps; actor(req: FastifyRequest): Promise<Actor>; docs: DocumentService; reviews: ReviewService; release: ReleaseService; assets: AssetService; renders: RenderService; employees: EmployeeService }
+export function services(d: Deps): Services { const reviews = new ReviewService(d), assets = new AssetService(d); return { d, actor: (r) => resolveActor(d, r), docs: new DocumentService(d), reviews, release: new ReleaseService(d, reviews), assets, renders: new RenderService(d), employees: new EmployeeService(d, assets) }; }
 /** Sign-in and directory addresses carry codes and email addresses in their query, which do not belong in a log. */
 const logged = (r: { method: string; url: string; ip?: string }) => ({ method: r.method, url: /^\/(scim|v1\/auth\/sso)\//.test(r.url) ? r.url.split('?')[0] : r.url, remoteAddress: r.ip });
 const make = (level: string) => Fastify({ logger: level === 'silent' ? false : { level, serializers: { req: logged }, redact: ['req.headers.authorization', 'req.headers.cookie'] }, bodyLimit: 2 * 1024 * 1024 }).withTypeProvider<ZodTypeProvider>();

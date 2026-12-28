@@ -4,7 +4,7 @@ import type { BrandBook, Condition, Doc, LibraryConfig, ModuleDef, SegmentSet } 
 import type { QaReport, Role } from '@galley/governance';
 
 /** The work details Galley keeps from a directory. Nothing about home, pay or birth is ever stored. */
-export type ScimWork = Partial<Record<'title' | 'department' | 'phone' | 'mobile' | 'office' | 'address' | 'country', string>>;
+export type ScimWork = Partial<Record<'title' | 'department' | 'phone' | 'mobile' | 'formatted' | 'street' | 'city' | 'region' | 'postal' | 'country', string>>;
 
 const id = () => text('id').primaryKey().default(sql`replace(gen_random_uuid()::text, '-', '')`);
 const at = (n: string) => timestamp(n, { withTimezone: true });

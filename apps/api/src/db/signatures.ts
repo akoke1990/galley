@@ -48,7 +48,7 @@ export const signatureReleases = pgTable('signature_releases', {
   createdBy: text('created_by').notNull(), createdAt: created(),
 }, (t) => [uniqueIndex('signature_releases_version').on(t.emailId, t.contentHash, t.outputHash)]);
 
-export type RolloutAudience = 'pilot' | 'everyone' | 'restore';
+export type RolloutAudience = 'pilot' | 'everyone' | 'restore' | 'check';
 export const signatureRollouts = pgTable('signature_rollouts', { id: id(), tenantId: tenant(), connectionId: text('connection_id').notNull().references(() => connections.id), audience: text('audience').$type<RolloutAudience>().notNull(), status: text('status').$type<'running' | 'done'>().notNull().default('running'), createdBy: text('created_by').notNull(), finishedAt: at('finished_at'), createdAt: created() }, (t) => [index('signature_rollouts_tenant').on(t.tenantId, t.createdAt)]);
 export type ResultStatus = 'waiting' | 'working' | 'done' | 'failed' | 'skipped';
 export const signatureResults = pgTable('signature_results', {

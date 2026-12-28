@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { hashToken } from '../crypto.js';
 import { t } from '../db/index.js';
 import { directoryActor, type DirectoryActor } from '../services/directory.js';
-import { MAX_PAGE, S, ScimFail, ScimService } from '../services/scim.js';
+import { MAX_PAGE, S, ScimFail, ScimService, workFacts } from '../services/scim.js';
 import type { App, Services } from '../server.js';
 
 const TYPE = 'application/scim+json';
@@ -16,16 +16,19 @@ const SCHEMAS = [
   { id: S.user, name: 'User', description: 'A person in Galley', attributes: [
     text('userName', 'Unique sign-in name in the directory', { required: true, uniqueness: 'server' }), text('externalId', 'The directory’s own ID', { caseExact: true }), text('displayName', 'Name shown in Galley'),
     a('name', 'complex', 'Parts of the name', { subAttributes: [text('formatted', 'Full name'), text('givenName', 'First name'), text('familyName', 'Last name')] }),
-    a('active', 'boolean', 'False switches the account off'),
+    a('active', 'boolean', 'False switches the account off, and ends the person’s signature'), text('title', 'Job title, for signatures'),
+    a('phoneNumbers', 'complex', 'Work and mobile numbers, for signatures', { multiValued: true, subAttributes: [text('value', 'Number'), text('type', 'work or mobile. Others are ignored', { canonicalValues: ['work', 'mobile'] })] }),
+    a('addresses', 'complex', 'The office, for signatures. A home address is ignored', { multiValued: true, subAttributes: [text('formatted', 'Office name or full address'), text('streetAddress', 'Street'), text('locality', 'City'), text('region', 'State or region'), text('postalCode', 'Postal code'), text('country', 'Country'), text('type', 'Always work', { canonicalValues: ['work'] })] }),
     a('emails', 'complex', 'One work address', { multiValued: true, subAttributes: [text('value', 'Address'), text('type', 'Always work', { canonicalValues: ['work'] }), a('primary', 'boolean', 'Always true')] }),
     a('groups', 'complex', 'Groups the person is in', { multiValued: true, mutability: 'readOnly', subAttributes: [text('value', 'Group ID', { mutability: 'readOnly' }), text('display', 'Group name', { mutability: 'readOnly' }), a('$ref', 'reference', 'Group address', { mutability: 'readOnly', referenceTypes: ['Group'] })] })] },
   { id: S.group, name: 'Group', description: 'A group of people. The group map in Galley turns groups into roles', attributes: [
     text('displayName', 'Unique group name', { required: true, uniqueness: 'server' }), text('externalId', 'The directory’s own ID', { caseExact: true }),
     a('members', 'complex', 'People in the group', { multiValued: true, subAttributes: [text('value', 'Person ID', { mutability: 'immutable' }), text('display', 'Name', { mutability: 'readOnly' }), a('$ref', 'reference', 'Person address', { mutability: 'immutable', referenceTypes: ['User'] })] })] },
+  { id: S.work, name: 'Enterprise User', description: 'Work details for signatures', attributes: [text('department', 'Department')] },
 ];
 
 export async function scimRoutes(app: App, s: Services): Promise<void> {
-  const { db, env } = s.d, base = `${env.API_URL.replace(/\/+$/, '')}/scim/v2`, svc = new ScimService(db, base);
+  const { db, env } = s.d, base = `${env.API_URL.replace(/\/+$/, '')}/scim/v2`, svc = new ScimService(db, base, (tx, who, u) => s.employees.fromDirectory(tx, who, { ...u, work: workFacts(u.work) }));
   await app.register(async (plain) => {
     const x = plain.withTypeProvider<ZodTypeProvider>(), who = new WeakMap<FastifyRequest, DirectoryActor>(), me = (r: FastifyRequest) => who.get(r)!, tags = ['Directory sync (SCIM 2.0)'], doc = (summary: string) => ({ tags, summary });
     const send = (reply: FastifyReply, status: number, body: unknown) => reply.code(status).type(TYPE).send(JSON.stringify(body));
@@ -75,7 +78,7 @@ export async function scimRoutes(app: App, s: Services): Promise<void> {
       x.get(`/${path}/:id`, { schema: { ...doc(`${summary}, one entry`), params: Id } }, async (r, reply) => { const i = items.find((y) => y.id === r.params.id); if (!i) throw new ScimFail(404, 'Not found.'); return send(reply, 200, i); });
     };
     fixed('Schemas', SCHEMAS.map((c) => ({ schemas: ['urn:ietf:params:scim:schemas:core:2.0:Schema'], ...c, meta: meta('Schema', `Schemas/${c.id}`) })), 'List schemas');
-    fixed('ResourceTypes', [['User', 'Users', S.user], ['Group', 'Groups', S.group]].map(([id, path, schema]) => ({ schemas: ['urn:ietf:params:scim:schemas:core:2.0:ResourceType'], id: id!, name: id, endpoint: `/${path}`, schema, schemaExtensions: [], meta: meta('ResourceType', `ResourceTypes/${id}`) })), 'List resource types');
+    fixed('ResourceTypes', [['User', 'Users', S.user], ['Group', 'Groups', S.group]].map(([id, path, schema]) => ({ schemas: ['urn:ietf:params:scim:schemas:core:2.0:ResourceType'], id: id!, name: id, endpoint: `/${path}`, schema, schemaExtensions: id === 'User' ? [{ schema: S.work, required: false }] : [], meta: meta('ResourceType', `ResourceTypes/${id}`) })), 'List resource types');
     x.get('/ServiceProviderConfig', { schema: doc('What this service supports') }, async (_r, reply) => send(reply, 200, { schemas: ['urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig'], patch: { supported: true }, bulk: { supported: false, maxOperations: 0, maxPayloadSize: 0 }, filter: { supported: true, maxResults: MAX_PAGE }, changePassword: { supported: false }, sort: { supported: false }, etag: { supported: false }, authenticationSchemes: [{ type: 'oauthbearertoken', name: 'Bearer token', description: 'A directory sync token made by a super admin in Galley', specUri: 'https://www.rfc-editor.org/rfc/rfc6750', primary: true }], meta: meta('ServiceProviderConfig', 'ServiceProviderConfig') }));
   }, { prefix: '/scim/v2' });
 }
