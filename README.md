@@ -115,6 +115,10 @@ Some models require a retention period. Check the provider's page for the model 
 
 Super admins set these up under **Sign-in**: OpenID Connect sign-in, company groups matched to roles, and SCIM 2.0 to add people and switch them off when they leave. Tested with a local stand-in, not yet with a live Okta or Microsoft Entra tenant. Steps for both are in [docs/SSO_AND_SCIM.md](docs/SSO_AND_SCIM.md).
 
+## Email signatures
+
+Design a signature, flip it through real people's details, have it approved and roll it out: by copy and paste, into Gmail, or with an Outlook add-in. People come from an HR system, your directory or a file, and do not become Galley users. Tested with local stand-ins, not yet with a live Google, Microsoft or BambooHR account. Setup and privacy are in [docs/SIGNATURES.md](docs/SIGNATURES.md).
+
 ## Connect a real platform
 
 Demo connections marked **Sandbox** are local stand-ins. Add your own under **Connections**: Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua, Workfront, Asana, Veeva Vault or Experience Manager Assets. The connectors follow each vendor's documentation but have not run against live accounts. Start with a vendor test account and the list in [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md).
@@ -143,6 +147,7 @@ This repository runs on one computer. For a shared deployment, also set up HTTPS
 - [docs/AI.md](docs/AI.md): what AI may suggest, how a person accepts it, limits, and what a provider receives
 - [docs/SPEC_PARITY_MATRIX.md](docs/SPEC_PARITY_MATRIX.md): what matches Stensul, what is simulated, what is not built
 - [docs/SSO_AND_SCIM.md](docs/SSO_AND_SCIM.md): sign-in with a work account, and people and roles from your directory
+- [docs/SIGNATURES.md](docs/SIGNATURES.md): email signatures, people from HR, Google and Microsoft setup, privacy
 - [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md): each platform's calls and what to verify first
 
 ## License

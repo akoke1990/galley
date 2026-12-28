@@ -49,7 +49,7 @@ Create a token under **Directory sync**. It is shown once. It works only for `/s
 
 1. [Create your own application](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups) under **Enterprise apps** and open **Provisioning**.
 2. Enter the SCIM address as the tenant URL and the token as the secret token. Select **Test Connection**.
-3. Under **Attribute mapping**, map `externalId` to `objectId`, for people and for groups. The group map can then use the same object IDs as single sign-on. Remove mappings Galley does not keep, such as phone numbers.
+3. Under **Attribute mapping**, map `externalId` to `objectId`, for people and for groups. The group map can then use the same object IDs as single sign-on. Keep job title, department, phone numbers and work address if you use [email signatures](SIGNATURES.md). You can remove the other mappings.
 4. If your user names are not email addresses, match people on `emails[type eq "work"].value`.
 5. Assign the people and groups, try **Provision on demand**, then start.
 
@@ -117,7 +117,7 @@ A failed sign-in returns to `/login?sso_error=<code>`. The server log has more d
 
 - SCIM lists return up to 200 entries at a time. Filters support `eq`, joined with `and`. Bulk requests, sorting, ETags, groups inside groups and password sync are not supported.
 - Each SCIM token may make 1,800 requests a minute.
-- Galley keeps the user name, name, one email address, external ID and groups. It ignores everything else, including passwords.
+- Galley keeps the user name, name, one email address, external ID and groups. For [email signatures](SIGNATURES.md) it also keeps job title, department, work and mobile phone, and the work address. It ignores everything else, including passwords and home details.
 - Signing out of Galley does not sign you out of the directory. SAML is not supported.
 
 ## Try it without a directory

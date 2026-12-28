@@ -119,6 +119,21 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | Movable Ink, GenStudio, RSS | | Not built | |
 | Real device and client renders | | Not built. Needs a vendor such as Litmus or Email on Acid | |
 
+## Email signatures that Galley adds
+
+Everything that talks to a vendor ran against a local stand-in only. See [SIGNATURES.md](SIGNATURES.md).
+
+| Capability | Galley | Status | Test |
+|---|---|---|---|
+| Signature as a kind of document: brand rules, locks, checks, approvals, history | `compiler/signature.ts`, `services/signatures.ts` | Built | `compiler/test/signature.test.ts`, `apps/api/test/signatures.test.ts`, `signatures.spec.ts` |
+| People apart from accounts, from HR, SCIM, CSV or by hand, with a preview | `services/employees.ts`, `people-plan.ts` | Built | `signatures.test.ts`, `scim-work.test.ts`, `admin.spec.ts` |
+| BambooHR, read only, fixed list of work fields | `connectors/people.ts` | Sandbox | `connectors/test/signatures.test.ts` |
+| Ordered rules, first match wins, with people left out listed | `services/signatures.ts` | Built | `signatures.test.ts`, `admin.spec.ts` |
+| Personal page: copy, download, permitted corrections | `app/my-signature` | Built | `signatures.test.ts`, `admin.spec.ts` |
+| Gmail: pilot first, results per person, retry, restore, look for changes | `services/rollouts.ts`, `connectors/gmail.ts` | Sandbox | `signatures.test.ts`, `admin.spec.ts` |
+| Outlook add-in and its manifest | `services/outlook.ts` | Built from documentation. Never loaded in Outlook | `signatures.test.ts` |
+| Adding signatures to mail in transit | | Not built, on purpose | |
+
 ## AI that Galley adds
 
 Tested with the built-in sample writer and a local stand-in for a model. No live provider was called. See [AI.md](AI.md).
