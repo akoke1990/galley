@@ -10,7 +10,7 @@ export const canvas = (p: Page, title = 'Campaign preview') => p.frameLocator(`i
 export async function saved(p: Page, act: () => Promise<unknown>) { const r = p.waitForResponse((x) => /\/content$/.test(x.url()) && x.request().method() === 'PATCH', { timeout: 15_000 }); await act(); const x = await r; await expect(p.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible(); return x; }
 export async function fillLine(p: Page, box: Locator, v: string) { await box.fill(v); return saved(p, () => box.press('Enter')); }
 /** Picks from a list by its words. Works on the app's own list and on a plain select. */
-export async function choose(box: Locator, label: string) { await expect(box).toBeVisible(); if (await box.evaluate((e) => e.tagName === 'SELECT')) { await box.selectOption({ label }); return; } await box.click(); await box.page().getByRole('option', { name: label, exact: true }).click(); await expect(box).toContainText(label); }
+export async function choose(box: Locator, label: string | RegExp) { await expect(box).toBeVisible(); if (typeof label === 'string' && (await box.evaluate((e) => e.tagName === 'SELECT'))) { await box.selectOption({ label }); return; } await box.click(); await box.page().getByRole('option', { name: label, exact: true }).click(); await expect(box).toContainText(label); }
 /** Every choice a list offers, in order. */
 export async function choices(box: Locator) { await box.click(); const all = box.page().getByRole('option'); await expect(all.first()).toBeVisible(); const l = await all.allInnerTexts(); await box.page().keyboard.press('Escape'); await expect(all).toHaveCount(0); return l; }
 export { expect };
