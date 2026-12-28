@@ -1,6 +1,18 @@
 # Galley
 
-Governed creation for email and landing pages. Admins set the rules once: colors, wording, locked legal text, tracking, approval steps. Marketers, an AI draft writer, connected assistants and Figma all build inside those rules, because every edit goes through the same check on the server.
+**Governed creation for email and landing pages.** Brand and legal set the rules once. Marketers and AI build freely inside them, and nothing ships until the right people sign.
+
+![Home: what needs you now, how far each campaign is, and a box to start from a brief](docs/images/home.png)
+
+Every edit goes through the same check on the server, whoever makes it: a marketer, the AI writer, a connected assistant or a Figma import.
+
+| | |
+|---|---|
+| ![AI suggestions on the page, with a missing date flagged](docs/images/ask.png) | **Ask Galley for a change.** Suggestions appear on the page, struck out and written in like a proofreader's marks. If one adds or loses a price, date or claim, it waits until you have read it. |
+| ![A refused color with the allowed ones beside it](docs/images/refused.png) | **Rules that help.** Break one and the allowed choices open where you are working. One click fixes it. |
+| ![One email turned into its High Net Worth version, differences numbered](docs/images/audiences.png) | **One email, every audience.** Turn one page into each version and see only what differs. |
+| ![Risky wording highlighted before legal review](docs/images/advice.png) | **Advice before review.** Finds wording a legal reviewer may question, with the exact quote. Advice only: it never approves or blocks. |
+| ![Every signature with name, role and time](docs/images/signed.png) | **Signed for real.** Approvals are tied to the exact content. Change a word and they end. |
 
 Galley is an independent project. It is not affiliated with Stensul and shares no code or branding with it.
 
@@ -27,8 +39,8 @@ Everyone's password is `galley-demo`. The company, people and campaigns are inve
 
 | Email | Role | Try this |
 |---|---|---|
-| `admin@acme.example` | Super admin | People, connections, the draft writer, audit log |
-| `brand@acme.example` | Brand admin | Brand Books, modules, segments, libraries |
+| `admin@acme.example` | Super admin | People, sign-in, connections, the draft writer, audit log |
+| `brand@acme.example` | Brand admin | Brand Books, reading your guidelines, modules, segments, rule insights |
 | `marketer@acme.example` | Marketer | Build campaigns, request review, deploy |
 | `retail@acme.example` | Marketer, Retail Banking only | Shows library-scoped access |
 | `lead@acme.example` | Marketing lead | First approval |
@@ -38,12 +50,16 @@ Everyone's password is `galley-demo`. The company, people and campaigns are inve
 
 ### A five-minute tour
 
-1. As the marketer, choose **New campaign**, library **Wealth Management**. Enter task `WF-1001`, select **Get brief**, then **Write draft**. The result lists what the brand rules caught.
-2. Select the hero button and enter `#FF00FF` as a custom fill. The server refuses it and says which colors are allowed.
-3. Select the hero section and **Apply Segment Set**. Pick an audience above the page, double-click the headline and type. **Audiences** shows all three versions side by side.
-4. Set the button text to `Click here` and **Run checks**. Fix what it finds, including the empty `utm_campaign` under **Settings**.
-5. Under **Checks and proofs**, create the stacked PDF and run a render test. Then **Review > Request review**.
-6. Sign in as the lead, the brand reviewer and Legal in turn to approve. Back as the marketer, deploy from **Release**. **History** shows every step.
+1. As the marketer, choose **New campaign**, library **Wealth Management**. Enter task `WF-1001`, select **Get brief**, then **Write draft**. Watch what the brand rules caught, then **Open draft**.
+2. Select the hero button and enter `#FF00FF` as a custom fill. It is refused, and the allowed colors open beside it.
+3. Press `/` and ask: `Make it shorter and move the checklist to the top`. Accept what you like.
+4. Open **Audiences**, then **Write for each audience**. Afterwards, **Flip through** the versions.
+5. Open **Checks** and **Run checks**. Try **Suggest fixes**, and fill in what only a person can.
+6. Open **Review**. Read the advice, then **Request review**. Sign in as the lead, the brand reviewer and Legal in turn to approve. Back as the marketer, deploy from **Release**.
+
+Press `Cmd+K` or `Ctrl+K` anywhere to jump to a campaign, section or action.
+
+To try a work account, type `new.marketer@acme.example` on the sign-in page and choose **Continue with your work account**. It uses a stand-in sign-in service on your computer.
 
 ## Connect an assistant (MCP)
 
@@ -90,9 +106,13 @@ Pull approved modules into frames, edit them, check them against the rules, and 
 
 ## Use your own model
 
-Drafts come from a built-in sample writer that needs no account and only follows simple rules. To get real copy, sign in as the admin and open **Connections > Draft writer**. Choose Anthropic, OpenAI, Google Gemini or any OpenAI-compatible address, including a local one. The key is encrypted and never shown again. How long a provider keeps your data depends on your contract with it.
+Drafts, suggestions and advice come from a built-in sample writer. It needs no account, but it only follows simple rules, so it shows the workflow and not what a real model can write. No paid model has been tested yet. To connect one, sign in as the admin and open **Connections > Draft writer**. Choose Anthropic, OpenAI, Google Gemini or any OpenAI-compatible address, including a local one. The key is encrypted and never shown again. How long a provider keeps your data depends on your contract with it.
 
 Some models require a retention period. Check the provider's page for the model you choose if your account has zero data retention.
+
+## Work accounts and directory sync
+
+Super admins set these up under **Sign-in**: OpenID Connect sign-in, company groups matched to roles, and SCIM 2.0 to add people and switch them off when they leave. Tested with a local stand-in, not yet with a live Okta or Microsoft Entra tenant. Steps for both are in [docs/SSO_AND_SCIM.md](docs/SSO_AND_SCIM.md).
 
 ## Connect a real platform
 

@@ -56,7 +56,8 @@ function propose(m: ProposeMeta): Edits {
 function repair(c: Item, m: Base): string | null {
   const why = c.problem ?? '', { voice, prohibited } = m.brand; let t = c.current;
   if (/New module with its standard copy/.test(why)) return null;
-  if (/is empty/.test(why)) { const lines = (m.email ?? '').split('\n').map((l) => l.trim()).filter((l) => l.length > 8); t = (c.ref === 'preheader' ? lines.find((l) => l.length > 30) : lines[0]) ?? ''; if (!t) return null; }
+  // A finished sentence is copy. A line without a stop is usually a heading or a picture's description.
+  if (/is empty/.test(why)) { const lines = (m.email ?? '').split('\n').map((l) => l.trim()).filter((l) => l.length > 8); t = (c.ref === 'preheader' ? lines.find((l) => l.length > 30 && /[.!?]$/.test(l)) ?? lines.find((l) => l.length > 30) : lines[0]) ?? ''; if (!t) return null; }
   for (const p of prohibited) if (new RegExp(`"${esc(p.term)}" is a prohibited term`, 'i').test(why)) { if (!p.suggestion) return null; t = swap(t, p.term, p.suggestion); }
   if (/exclamation mark/.test(why)) { let left = voice.maxExclamations; t = t.replace(/!+/g, () => (left-- > 0 ? '!' : '.')); }
   if (/all-caps/.test(why)) t = shouting(t);

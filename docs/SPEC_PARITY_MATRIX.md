@@ -110,8 +110,8 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | Workfront, Asana, Veeva Vault | `packages/connectors` | Sandbox | `connectors.test.ts`, `people.test.ts` |
 | Adobe Experience Manager Assets: browse and copy in | `connectors/assets.ts` | Sandbox | `connectors.test.ts`, `builder.spec.ts` |
 | ZIP, HTML, EML export | `compiler/export.ts` | Built | `compiler.test.ts` |
-| Single sign-on with OpenID Connect, roles from groups | `services/sso.ts` | Sandbox. Not run against live Entra or Okta. No SAML. No settings screen yet | `sso.test.ts` |
-| SCIM provisioning of people and groups | `services/scim.ts` | Built from the vendors' documented requests. Not run against live Entra or Okta. No settings screen yet | `scim.test.ts` |
+| Single sign-on with OpenID Connect, roles from groups | `services/sso.ts` | Sandbox. Not run against live Entra or Okta. No SAML | `sso.test.ts`, `admin.spec.ts` |
+| SCIM provisioning of people and groups | `services/scim.ts` | Built from the vendors' documented requests. Not run against live Entra or Okta | `scim.test.ts`, `admin.spec.ts` |
 | IP allowlist | | Not built | |
 | Pardot, Campaign Classic, Iterable, Zeta, Responsys and others | | Not built. They would implement `EmailConnector` | |
 | Jira | | Not built. It would implement `WorkConnector` | |
@@ -125,10 +125,10 @@ Tested with the built-in sample writer and a local stand-in for a model. No live
 
 | Capability | Galley | Status | Test |
 |---|---|---|---|
-| Suggest edits from an instruction, checked by the rules and of which a person accepts any part, in one save | `packages/ai/src/propose.ts`, `routes/ai.ts` | API built, no screens yet | `suggest.test.ts`, `apps/api/test/ai.test.ts` |
+| Suggest edits from an instruction, checked by the rules and of which a person accepts any part, in one save | `packages/ai/src/propose.ts`, `routes/ai.ts` | Built | `suggest.test.ts`, `apps/api/test/ai.test.ts`, `ai.spec.ts` |
 | Signed proposals, and an audit label a client can't forge | `services/proposals.ts` | Built. A reworded suggestion counts as the person's edit | `ai.test.ts` |
-| Suggest fixes for quality issues, confirmed by the same checks | `fix.ts` | API built, no screens yet | `suggest.test.ts`, `ai.test.ts` |
-| Copy for every audience, with new and missing facts flagged | `audiences.ts`, `facts.ts` | API built, no screens yet | `suggest.test.ts`, `ai.test.ts` |
-| Compliance pre-review with verified quotes | `review.ts` | API built, no screens yet. Advice only | `suggest.test.ts`, `ai.test.ts` |
-| Brand Book changes from a guideline file | `guidelines.ts` | API built, no screens yet | `suggest.test.ts`, `ai.test.ts` |
-| Which rules refuse the most, by library and source | `services/insights.ts` | API built, no screens yet | `ai.test.ts` |
+| Suggest fixes for quality issues, confirmed by the same checks | `fix.ts` | Built | `suggest.test.ts`, `ai.test.ts`, `ai.spec.ts` |
+| Copy for every audience, with new and missing facts flagged | `audiences.ts`, `facts.ts` | Built | `suggest.test.ts`, `ai.test.ts`, `ai.spec.ts` |
+| Compliance pre-review with verified quotes | `review.ts` | Built. Advice only | `suggest.test.ts`, `ai.test.ts`, `ai.spec.ts` |
+| Brand Book changes from a guideline file | `guidelines.ts` | Built | `suggest.test.ts`, `ai.test.ts`, `admin.spec.ts` |
+| Which rules refuse the most, by library and source | `services/insights.ts` | Built | `ai.test.ts`, `admin.spec.ts` |
