@@ -1,18 +1,18 @@
 import http from 'node:http';
 import https from 'node:https';
 import { createHash } from 'node:crypto';
+import { guardOptions, isLoopback } from './guard.js';
 import type { ConnectionConfig, MissingDependency, ProviderId, RequestLog } from './types.js';
 
 export class ConnectorError extends Error {
   readonly missing?: MissingDependency[];
-  constructor(readonly provider: ProviderId, readonly status: number, readonly vendorCode: string | undefined, message: string, missing?: MissingDependency[]) {
+  constructor(readonly provider: ProviderId | 'mcp', readonly status: number, readonly vendorCode: string | undefined, message: string, missing?: MissingDependency[]) {
     super(message);
     this.name = 'ConnectorError';
     if (missing) this.missing = missing;
   }
 }
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const TIMEOUT_MS = 30_000, MAX_WAIT_MS = 30_000, ATTEMPTS = 3, MAX_BYTES = 20 * 1024 * 1024;
 export interface Res { status: number; headers: http.IncomingHttpHeaders; body: Buffer; text: string; json: any }
 export interface Req {
@@ -28,10 +28,11 @@ export interface Req {
 /**
  * Uses node:http rather than fetch for two reasons: fetch always adds "Accept: *\/*", which Journey Optimizer
  * documents as an error on writes, and node:http never follows redirects, so credentials stay on the configured host.
+ * Outside this computer, the address is checked again while connecting, so a name that starts to point inside the network is refused.
  */
 function send(url: URL, method: string, headers: Record<string, string>, body: Buffer | undefined, timeoutMs: number): Promise<Res> {
   return new Promise((resolve, reject) => {
-    const req = (url.protocol === 'https:' ? https : http).request(url, { method, headers: { ...headers, ...(body ? { 'Content-Length': String(body.length) } : {}) }, signal: AbortSignal.timeout(timeoutMs) }, (res) => {
+    const req = (url.protocol === 'https:' ? https : http).request(url, { method, headers: { ...headers, ...(body ? { 'Content-Length': String(body.length) } : {}) }, signal: AbortSignal.timeout(timeoutMs), ...guardOptions(url) }, (res) => {
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (c: Buffer) => { size += c.length; if (size > MAX_BYTES) res.destroy(new Error('Response too large')); else chunks.push(c); });
@@ -58,7 +59,7 @@ export class Client {
     let u: URL;
     try { u = new URL(raw); } catch { throw this.error(0, 'CONFIG', 'The connection address is not a valid URL.'); }
     if (u.username || u.password) throw this.error(0, 'CONFIG', 'Do not put credentials in the connection address.');
-    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK.has(u.hostname))) throw this.error(0, 'CONFIG', 'Connections must use https.');
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLoopback(u))) throw this.error(0, 'CONFIG', 'Connections must use https.');
     return u;
   }
   /** Vendors sometimes echo input back, so known secrets are removed from every message. */

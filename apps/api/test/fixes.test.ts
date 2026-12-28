@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { t } from '../src/db/index.js';
-import { isPublicIp } from '../src/services/assets.js';
+import { isPublicIp } from '@galley/connectors';
 import { world, type Call, type World } from './helpers.js';
 let w: World, admin: Call, marketer: Call, retail: Call, reviewer: Call, legal: Call;
 beforeAll(async () => { w = await world({ campaigns: true }); [admin, marketer, retail, reviewer, legal] = await Promise.all(['admin', 'marketer', 'retail', 'reviewer', 'legal'].map(w.as)) as [Call, Call, Call, Call, Call]; }, 60_000);

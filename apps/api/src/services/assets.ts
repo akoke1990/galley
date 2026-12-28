@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import { request as httpsRequest } from 'node:https';
 import { and, desc, eq, ilike, or, isNull, sql } from 'drizzle-orm';
 import { imageSize } from 'image-size';
+import { isPublicIp } from '@galley/connectors';
 import { GalleyError, authorize, type Actor } from '@galley/governance';
 import type { Deps } from '../deps.js';
 import { t } from '../db/index.js';
@@ -14,12 +15,6 @@ export const MAX_IMAGE = 3.5 * 1024 * 1024;
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif' };
 export type AssetRow = typeof t.assets.$inferSelect;
 
-/** Blocks loopback, private, link-local, multicast and reserved ranges, including IPv4 mapped into IPv6. */
-export function isPublicIp(ip: string): boolean {
-  if (isIP(ip) === 6) { const v = ip.toLowerCase(), m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v); return m ? isPublicIp(m[1]!) : /^[23]/.test(v) && !v.startsWith('2001:db8') && !v.startsWith('2002:'); }
-  const [a, b] = ip.split('.').map(Number) as [number, number];
-  return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && (b === 168 || b === 0)) || (a === 198 && (b === 18 || b === 19)));
-}
 /** For addresses an admin saves. Requires https and a public address. */
 export async function assertPublicUrl(url: string): Promise<void> {
   const u = new URL(url), found = isIP(u.hostname.replace(/^\[|\]$/g, '')) ? [{ address: u.hostname.replace(/^\[|\]$/g, '') }] : await lookup(u.hostname, { all: true }).catch(() => []);

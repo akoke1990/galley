@@ -8,6 +8,9 @@ export * from './types.js';
 export { ConnectorError, clearTokenCache } from './http.js';
 export { startSandbox, sandboxConfig } from './sandbox/server.js';
 export { SANDBOX_PEOPLE, SANDBOX_SSO } from './sandbox/idp.js';
+export { INJECTED, SANDBOX_MCP } from './sandbox/mcp.js';
+export { Outbound, OutboundError, isPublicIp } from './guard.js';
+export * as mcp from './mcp/index.js';
 
 export interface FieldMeta { name: string; label: string; required?: boolean; secret?: boolean }
 export interface ProviderMeta { id: ProviderId; label: string; kind: 'email' | 'work' | 'review' | 'assets'; needsAuthUrl: boolean; credentials: FieldMeta[]; settings: FieldMeta[] }

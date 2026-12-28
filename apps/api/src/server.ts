@@ -13,6 +13,7 @@ import type { Deps } from './deps.js';
 import { adminRoutes } from './routes/admin.js';
 import { aiRoutes } from './routes/ai.js';
 import { emailRoutes } from './routes/emails.js';
+import { mcpRoutes } from './routes/mcp.js';
 import { oauthRoutes } from './routes/oauth.js';
 import { peopleRoutes } from './routes/people.js';
 import { scimRoutes } from './routes/scim.js';
@@ -26,7 +27,7 @@ import { ReviewService } from './services/reviews.js';
 export interface Services { d: Deps; actor(req: FastifyRequest): Promise<Actor>; docs: DocumentService; reviews: ReviewService; release: ReleaseService; assets: AssetService; renders: RenderService }
 export function services(d: Deps): Services { const reviews = new ReviewService(d); return { d, actor: (r) => resolveActor(d, r), docs: new DocumentService(d), reviews, release: new ReleaseService(d, reviews), assets: new AssetService(d), renders: new RenderService(d) }; }
 /** Sign-in and directory addresses carry codes and email addresses in their query, which do not belong in a log. */
-const logged = (r: { method: string; url: string; ip?: string }) => ({ method: r.method, url: /^\/(scim|v1\/auth\/sso)\//.test(r.url) ? r.url.split('?')[0] : r.url, remoteAddress: r.ip });
+const logged = (r: { method: string; url: string; ip?: string }) => ({ method: r.method, url: /^\/(scim|v1\/auth\/sso|v1\/mcp)\//.test(r.url) ? r.url.split('?')[0] : r.url, remoteAddress: r.ip });
 const make = (level: string) => Fastify({ logger: level === 'silent' ? false : { level, serializers: { req: logged }, redact: ['req.headers.authorization', 'req.headers.cookie'] }, bodyLimit: 2 * 1024 * 1024 }).withTypeProvider<ZodTypeProvider>();
 export type App = ReturnType<typeof make>;
 
@@ -51,6 +52,6 @@ export async function buildServer(d: Deps): Promise<{ app: App; s: Services }> {
   await app.register(swagger, { openapi: { openapi: '3.1.0', info: { title: 'Galley API', version: '1.0.0', description: 'Governed creation for email and landing pages. Connections create drafts only: review, approval and deployment need a signed-in person.' }, servers: [{ url: d.env.API_URL }], components: { securitySchemes: { oauth: { type: 'http', scheme: 'bearer' } } }, security: [{ oauth: [] }] }, transform: jsonSchemaTransform });
   await app.register(swaggerUi, { routePrefix: '/docs' });
   app.get('/health', { schema: { tags: ['Status'], summary: 'Health check' } }, async () => { await d.db.execute('select 1'); return { ok: true }; });
-  oauthRoutes(app, d); emailRoutes(app, s); adminRoutes(app, s); aiRoutes(app, s); peopleRoutes(app, s); ssoRoutes(app, s); await scimRoutes(app, s);
+  oauthRoutes(app, d); emailRoutes(app, s); adminRoutes(app, s); aiRoutes(app, s); peopleRoutes(app, s); ssoRoutes(app, s); mcpRoutes(app, s); await scimRoutes(app, s);
   return { app, s };
 }
