@@ -18,12 +18,13 @@ export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 }
 export const get = <T,>(p: string) => api<T>('GET', p), post = <T,>(p: string, b: unknown = {}) => api<T>('POST', p, b), patch = <T,>(p: string, b: unknown) => api<T>('PATCH', p, b), put = <T,>(p: string, b: unknown) => api<T>('PUT', p, b);
 /** Loads a path and keeps the last good value while it reloads. */
-export function useData<T>(path: string | null) {
+/** `keep` leaves the last answer on screen while the next one loads, so a search or a filter does not blank the page. `stale` says so. */
+export function useData<T>(path: string | null, keep = false) {
   const [state, set] = useState<{ data?: T; error?: string; path?: string }>({}), seq = useRef(0);
   const reload = useCallback(async () => {
     if (!path) return undefined; const mine = ++seq.current;
-    try { const data = await get<T>(path); if (mine === seq.current) set({ data, path }); return data; } catch (e) { if (mine === seq.current) set((s) => ({ ...s, error: (e as Error).message, path })); return undefined; }
+    try { const data = await get<T>(path); if (mine === seq.current) set({ data, path }); return data; } catch (e) { if (mine === seq.current) set((s) => ({ ...(s.path === path ? s : {}), error: (e as Error).message, path })); return undefined; }
   }, [path]);
   useEffect(() => { void reload(); }, [reload]);
-  return { data: state.path === path ? state.data : undefined, error: state.path === path ? state.error : undefined, reload, setData: (data: T) => { seq.current++; set({ data, path: path ?? undefined }); } };
+  return { data: state.path === path || (keep && path) ? state.data : undefined, stale: state.path !== path, error: state.path === path ? state.error : undefined, reload, setData: (data: T) => { seq.current++; set({ data, path: path ?? undefined }); } };
 }

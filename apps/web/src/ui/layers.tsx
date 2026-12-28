@@ -2,7 +2,7 @@
 // Everything that opens over the page: dialogs, menus, tips and messages. Base UI handles focus, stacking, Escape and touch; the looks are ours.
 import { AlertDialog } from '@base-ui/react/alert-dialog'; import { Dialog } from '@base-ui/react/dialog'; import { Menu as M } from '@base-ui/react/menu'; import { Toast } from '@base-ui/react/toast'; import { Tooltip } from '@base-ui/react/tooltip';
 import Link from 'next/link'; import { createContext, useCallback, useContext, useRef, useState, type ReactElement, type ReactNode } from 'react'; import { Icon, type IconName } from './icons'; import { Button, linkLook } from './kit';
-const VEIL = 'fixed inset-0 z-50 bg-ink/30 motion-safe:animate-veil', CARD = 'pointer-events-auto flex max-h-[88dvh] w-full flex-col rounded-[18px] bg-sheet text-ink shadow-lift outline-none motion-safe:animate-land', STAGE = 'pointer-events-none fixed inset-0 z-50 grid place-items-center p-4';
+const VEIL = 'fixed inset-0 z-50 bg-ink/30 motion-safe:animate-veil', CARD = 'pointer-events-auto flex max-h-[88dvh] w-full min-w-0 flex-col rounded-[18px] bg-sheet text-ink shadow-lift outline-none motion-safe:animate-land', STAGE = 'pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4';
 /** True while something is open over the page, or the key was pressed inside such a thing, so page shortcuts stay out of its way. */
 export const layered = (e?: Event) => !!document.querySelector('[data-layer]') || !!(e?.target instanceof Element && e.target.closest('[data-layer],[role=combobox],[aria-haspopup]'));
 export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
@@ -33,7 +33,7 @@ export function Menu({ label, items, icon = 'more', className = '', children }: 
 }
 
 /** Names a control that shows only a drawing. The control still needs its own aria-label, because touch and many screen readers never see a tip. */
-export function Tip({ label, side = 'bottom', children }: { label: ReactNode; side?: 'top' | 'bottom' | 'left' | 'right'; children: ReactElement<Record<string, unknown>> }) { return <Tooltip.Root><Tooltip.Trigger render={children} /><Tooltip.Portal><Tooltip.Positioner side={side} sideOffset={6} collisionPadding={8} className="z-[60]"><Tooltip.Popup className="max-w-64 rounded-lg bg-ink px-2.5 py-1.5 text-xs font-medium text-white shadow-lift motion-safe:animate-pop">{label}</Tooltip.Popup></Tooltip.Positioner></Tooltip.Portal></Tooltip.Root>; }
+export function Tip({ label, side = 'bottom', children }: { label: ReactNode; side?: 'top' | 'bottom' | 'left' | 'right'; children: ReactElement<Record<string, unknown>> }) { return <Tooltip.Root><Tooltip.Trigger render={children} /><Tooltip.Portal><Tooltip.Positioner side={side} sideOffset={6} collisionPadding={8} className="z-[60]"><Tooltip.Popup data-tip="" className="max-w-64 rounded-lg bg-ink px-2.5 py-1.5 text-xs font-medium text-white shadow-lift motion-safe:animate-pop">{label}</Tooltip.Popup></Tooltip.Positioner></Tooltip.Portal></Tooltip.Root>; }
 
 type ToastTone = 'plain' | 'stop' | 'go';
 const Toasts = createContext<(m: string, tone?: ToastTone) => void>(() => undefined);
