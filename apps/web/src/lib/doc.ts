@@ -1,6 +1,8 @@
 import type { Condition, Doc, Element, ElementPatch, ModuleInstance, RichBlock, Variant } from '@galley/ast';
 export const elementsOf = (m: Pick<ModuleInstance, 'rows'>): Element[] => m.rows.flatMap((r) => r.columns.flatMap((c) => c.elements));
 export const plain = (b: RichBlock[]) => b.map((x) => (x.type === 'list' ? x.items.map((i) => i.map((r) => r.text).join('')).join('\n') : x.runs.map((r) => r.text).join(''))).join('\n');
+/** One line that stands for a part: its words, or what is in it. */
+export const summary = (el: Element): string => { switch (el.type) { case 'text': return plain(el.content); case 'button': return el.label; case 'image': return el.alt || 'No alternative text'; case 'table': return el.caption; case 'form': return el.submitLabel; case 'accordion': return `${el.items.length} questions`; case 'carousel': return `${el.slides.length} slides`; default: return ''; } };
 /** The element as one audience sees it, plus the segment its edits belong to. */
 export function forAudience(m: ModuleInstance, el: Element, v: Variant | undefined): { el: Element; segmentId?: string; hidden?: boolean; own?: boolean } {
   const seg = m.dynamic && v ? v.selection[m.dynamic.set.id] : undefined, ver = m.dynamic?.versions.find((x) => x.segmentId === seg);

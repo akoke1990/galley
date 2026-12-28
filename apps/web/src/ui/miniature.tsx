@@ -1,0 +1,35 @@
+'use client';
+import { useEffect, useRef, useState, type CSSProperties } from 'react'; import type { BrandBook, Element, ModuleDef, ModuleInstance, RichBlock } from '@galley/ast';
+type Mod = Pick<ModuleDef | ModuleInstance, 'rows' | 'style'> & { variation?: string };
+const WIDE = 600, B: CSSProperties = { display: 'block' };
+const light = (h: string) => { const n = parseInt(h.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140; };
+const src = (s: string) => (s.startsWith('asset:') ? `/api/a/${s.slice(6)}` : s);
+const plainText = (t: string) => t.replace(/\{\{\s*[^|}]+\|([^}]*)\}\}/g, '$1').replace(/\{\{[^}]*\}\}/g, '…');
+function Blocks({ list, size, heading }: { list: RichBlock[]; size?: number; heading: string }) {
+  return <>{list.map((b, i) => (b.type === 'list' ? <span key={i} style={{ ...B, marginTop: i ? 10 : 0 }}>{b.items.map((it, n) => <span key={n} style={{ ...B, paddingLeft: 22, marginTop: n ? 6 : 0 }}>{b.ordered ? `${n + 1}. ` : '• '}{plainText(it.map((r) => r.text).join(''))}</span>)}</span> : <span key={i} style={{ ...B, marginTop: i ? 10 : 0, ...(b.type === 'heading' ? { fontFamily: heading, fontWeight: 700, lineHeight: 1.25, fontSize: size ?? { 1: 28, 2: 22, 3: 18 }[b.level] } : {}) }}>{b.runs.map((r, n) => <span key={n} style={{ fontWeight: r.bold ? 700 : undefined, fontStyle: r.italic ? 'italic' : undefined, textDecoration: r.link || r.underline ? 'underline' : undefined }}>{plainText(r.text)}</span>)}</span>))}</>;
+}
+function Part({ el, brand, ink, accent, accentText }: { el: Element; brand: BrandBook; ink: string; accent?: string; accentText?: string }) {
+  const align = 'style' in el && 'align' in el.style ? el.style.align : undefined, box: CSSProperties = { ...B, marginTop: 14, textAlign: align };
+  switch (el.type) {
+    case 'text': return <span style={{ ...box, color: el.style.color ?? ink, fontSize: el.style.fontSize ?? 16, lineHeight: 1.5 }}><Blocks list={el.content} size={el.style.fontSize} heading={brand.fonts.heading} /></span>;
+    case 'button': return <span style={box}><span style={{ display: 'inline-block', background: accent ?? el.style.background ?? brand.palette[0]!.hex, color: accentText ?? el.style.color ?? '#fff', fontWeight: 700, borderRadius: el.style.radius ?? 4, padding: '13px 28px', fontSize: el.style.fontSize ?? 16 }}>{plainText(el.label)}</span></span>;
+    case 'image': return <span style={box}>{el.src ? <img src={src(el.src)} alt="" width={el.width} height={el.height} style={{ maxWidth: '100%', height: 'auto', display: 'inline-block' }} /> : <span style={{ ...B, height: 180, background: '#dfe5e8' }} />}</span>;
+    case 'divider': return <span style={{ ...B, height: el.style.thickness ?? 1, background: el.style.color ?? '#c5ccd2', margin: '14px 0' }} />;
+    case 'form': return <span style={box}>{el.fields.slice(0, 4).map((f) => <span key={f.name} style={{ ...B, marginBottom: 12, color: ink }}>{f.label}<span style={{ ...B, height: 38, border: '1px solid #8794a0', background: '#fff', marginTop: 4 }} /></span>)}<span style={{ display: 'inline-block', background: el.style.background ?? brand.palette[0]!.hex, color: '#fff', padding: '12px 26px', fontWeight: 700 }}>{el.submitLabel}</span></span>;
+    case 'accordion': return <span style={box}>{el.items.map((x, i) => <span key={i} style={{ ...B, borderTop: '1px solid #c5ccd2', padding: '12px 0', fontWeight: 700, color: ink }}>{x.title}</span>)}</span>;
+    case 'table': return <span style={{ ...box, color: ink }}>{[el.headers, ...el.rows].map((r, i) => <span key={i} style={{ display: 'flex', gap: 12, borderBottom: '1px solid #c5ccd2', padding: '8px 0', fontWeight: i ? 400 : 700 }}>{r.map((c, n) => <span key={n} style={{ flex: 1 }}>{c}</span>)}</span>)}</span>;
+    case 'carousel': return <span style={{ ...box, height: 220, background: '#dfe5e8' }}>{el.slides[0] && <img src={src(el.slides[0].src)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}</span>;
+    case 'custom': return <span style={{ ...box, border: '1px solid #c5ccd2', borderLeftWidth: 6, padding: 16, color: ink }}>{el.variables.filter((v) => v.type === 'text').map((v) => <span key={v.key} style={{ ...B, marginTop: 4 }}>{v.value}</span>)}</span>;
+  }
+}
+/** A small, true picture of sections: their own copy, pictures and colors. A guide for choosing, not the compiled email. */
+export function Miniature({ modules, brand, width, className = '' }: { modules: Mod[]; brand: BrandBook; width: number; className?: string }) {
+  return <span aria-hidden className={`pointer-events-none block overflow-hidden bg-white text-left select-none ${className}`} style={{ width }}><span style={{ ...B, width: WIDE, zoom: width / WIDE, fontFamily: brand.fonts.body }}>{modules.map((m, i) => { const v = m.variation ? brand.variations.find((x) => x.key === m.variation) : undefined, bg = v?.background ?? m.style.background ?? '#ffffff', ink = v?.text ?? (light(bg) ? brand.palette[0]!.hex : '#ffffff'); return <span key={i} style={{ ...B, background: bg, padding: `${m.style.paddingY ?? 24}px ${m.style.paddingX ?? 32}px` }}>{m.rows.map((r, n) => <span key={n} style={{ display: 'flex', gap: 20, alignItems: 'center' }}>{r.columns.map((c, k) => <span key={k} style={{ ...B, flex: `${c.width} 1 0`, minWidth: 0, marginTop: -14 }}>{c.elements.filter((e) => e.visible).map((e) => <Part key={e.id} el={e} brand={brand} ink={ink} accent={v?.accent} accentText={v?.accentText} />)}</span>)}</span>)}</span>; })}</span></span>;
+}
+const pages = new Map<string, Promise<string>>();
+/** The compiled page at thumbnail size, drawn when it scrolls into view and kept until its content changes. No scripts run in it. */
+export function PageThumb({ id, hash, width, height, className = '' }: { id: string; hash: string; width: number; height: number; className?: string }) {
+  const box = useRef<HTMLSpanElement>(null), [html, set] = useState<string>(), k = width / 640;
+  useEffect(() => { const el = box.current; if (!el) return; let on = true; const key = `${id}:${hash}`, io = new IntersectionObserver((x) => { if (!x.some((e) => e.isIntersecting)) return; io.disconnect(); if (!pages.has(key)) { if (pages.size > 60) pages.clear(); pages.set(key, fetch(`/api/v1/emails/${id}/html?annotate=1`).then((r) => (r.ok ? r.text() : ''))); } void pages.get(key)!.then((h) => on && set(h), () => pages.delete(key)); }, { rootMargin: '200px' }); io.observe(el); return () => { on = false; io.disconnect(); }; }, [id, hash]);
+  return <span ref={box} aria-hidden className={`paper pointer-events-none block shrink-0 overflow-hidden ${className}`} style={{ width, height }}>{html ? <iframe title="Page thumbnail" tabIndex={-1} sandbox="" srcDoc={html} scrolling="no" className="block origin-top-left border-0" style={{ width: 640, height: height / k, transform: `scale(${k})` }} /> : <span className="block space-y-2 p-4">{[70, 90, 50].map((w) => <span key={w} className="block h-1.5 bg-act-line" style={{ width: `${w}%` }} />)}</span>}</span>;
+}
