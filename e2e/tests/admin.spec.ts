@@ -42,3 +42,35 @@ test('rule insights show what was stopped, and marketers cannot open them', asyn
   const b = await as('brand'); await b.goto('/admin/insights'); await expect(b.getByRole('heading', { name: 'Words you never use' })).toBeVisible(); await b.getByText('Latest examples').first().click(); await clean(b); await b.setViewportSize({ width: 390, height: 844 }); await clean(b);
   expect((await m.request.get('/api/v1/insights/rules')).status()).toBe(403);
 });
+
+test('HR changes are shown before they are saved, and a leaver loses the signature', async ({ as }) => {
+  const p = await as('admin'); await p.goto('/signatures/people'); await p.getByRole('button', { name: 'Update people' }).click(); const box = p.getByRole('dialog'); await clean(p); await box.getByRole('button', { name: 'See what changed' }).click();
+  await expect(box.getByText('No work email address')).toBeVisible(); await expect(box.getByRole('region', { name: 'New' })).toContainText('Ingrid Solheim'); await clean(p);
+  // Looking changes nothing.
+  expect((await (await p.request.get('/api/v1/people?q=Ingrid')).json()).data).toHaveLength(0);
+  await box.getByRole('button', { name: /^Apply/ }).click(); await expect(box).toBeHidden(); const list = p.getByRole('list', { name: 'People' }); await expect(list.getByText('Ingrid Solheim')).toBeVisible();
+  await list.getByRole('button', { name: 'Ingrid Solheim' }).click(); await expect(box.getByText('From HR').first()).toBeVisible(); await box.getByRole('button', { name: 'Change job title' }).click(); await box.getByLabel('Job title').fill('Senior Portfolio Manager'); await box.getByRole('button', { name: 'Save' }).click(); await expect(box.getByText('Corrected here')).toBeVisible(); await clean(p);
+  await box.getByRole('button', { name: 'They have left' }).click(); await expect(box.getByText('This person has left')).toBeVisible(); await box.getByRole('button', { name: 'They are back' }).click(); await expect(box.getByText('This person has left')).toHaveCount(0);
+});
+test('assignment rules show who is left out, and saving covers them', async ({ as }) => {
+  const p = await as('admin'); await p.goto('/signatures/assignment'); await expect(p.getByTestId('unassigned')).toContainText('Marguerite Dubois'); await p.getByRole('button', { name: 'Add rule' }).click(); await expect(p.getByText(/^All \d+ people are covered/)).toBeVisible(); await clean(p);
+  await p.getByRole('searchbox', { name: 'Look someone up' }).fill('Marguerite'); await expect(p.getByText('Rule 2 gives them')).toBeVisible();
+  await p.getByRole('button', { name: 'Save rules' }).click(); await expect(p.getByText('Rules saved.')).toBeVisible(); await expect(p.getByRole('region', { name: 'Unsaved rules' })).toHaveCount(0); await p.reload(); await expect(p.getByText(/^All \d+ people are covered/)).toBeVisible();
+});
+test('a rollout goes to the pilot group, then everyone, and can be put back', async ({ as }) => {
+  const p = await as('admin'); await p.goto('/signatures/rollout'); const run = p.getByRole('region', { name: 'Latest run' }), everyone = p.getByRole('button', { name: /^Send to all/ });
+  await expect(p.getByText(/Try “Acme signature” with the pilot group first/)).toBeVisible(); await expect(everyone).toBeDisabled();
+  await p.getByRole('button', { name: /^Send to 2 pilot/ }).click(); await expect(run.getByText(/^2 done/)).toBeVisible(); await expect(everyone).toBeEnabled(); await clean(p);
+  await everyone.click(); await clean(p); await p.getByRole('dialog').getByRole('button', { name: 'Send to everyone' }).click(); await expect(run.getByRole('heading', { name: 'Everyone' })).toBeVisible(); await expect(run.getByRole('status')).toHaveText(/^\d+ done/); await clean(p);
+  await p.getByRole('button', { name: 'Put earlier signatures back' }).click(); await p.getByRole('dialog').getByRole('button', { name: 'Put them back' }).click(); await expect(run.getByRole('heading', { name: 'Earlier signatures put back' })).toBeVisible(); await expect(run.getByRole('status')).toHaveText(/^\d+ done/); await expect(p.getByRole('button', { name: /Earlier signature is back/ })).toBeVisible();
+});
+test('a person opens their own page, corrects what is allowed and copies the result', async ({ as, browser }) => {
+  const a = await as('admin'); await a.goto('/signatures/people'); await a.getByRole('button', { name: 'Offices and self-service' }).click(); const box = a.getByRole('dialog'); for (const f of ['Pronouns', 'Mobile']) await box.getByLabel(f, { exact: true }).check(); await clean(a); await box.getByRole('button', { name: 'Save' }).click(); await expect(box).toBeHidden();
+  await a.getByLabel('Choose Hana Kimura').check(); await a.getByRole('button', { name: 'Make personal links' }).click(); await box.getByRole('button', { name: 'Make 1 link' }).click(); const url = (await box.getByText(/\/my-signature#/).textContent())!;
+  const c = await browser.newContext({ baseURL: WEB, permissions: ['clipboard-read', 'clipboard-write'], viewport: { width: 390, height: 844 } }), p = await c.newPage(), sent: string[] = []; p.on('request', (r) => sent.push(r.url())); await p.goto(url); await expect(p.getByRole('heading', { level: 1, name: /Hana, here is/ })).toBeVisible(); await clean(p);
+  await p.getByLabel('Pronouns').fill('she/her'); await p.getByRole('button', { name: 'Save changes' }).click(); await expect(p.frameLocator('iframe[title="Your signature"]').getByText('(she/her)')).toBeVisible();
+  await p.getByRole('button', { name: 'Copy signature' }).click(); await expect(p.getByRole('button', { name: 'Copied' })).toBeVisible();
+  const got = await p.evaluate(async () => { const [x] = await navigator.clipboard.read(); return { html: await (await x!.getType('text/html')).text(), text: await (await x!.getType('text/plain')).text() }; }); expect(got.html).toContain('<table'); expect(got.html).toContain('Hana Kimura'); expect(got.text).toContain('Hana Kimura (she/her)');
+  // The key is after the #, so no address the browser asks for may carry it.
+  expect(sent.filter((u) => u.includes(url.split('#')[1]!))).toEqual([]); await c.close();
+});

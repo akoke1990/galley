@@ -59,6 +59,6 @@ export function FlipBar({ flip, dated }: { flip: Flip; dated: boolean }) {
 }
 /** The start of someone's email, so the signature is judged where it will be read. */
 export function Letter({ name, width }: { name: string; width: number }) {
-  return <div aria-hidden className="relative z-1 mx-auto -mb-1.5 w-full rounded-t-[6px] bg-white px-6 pt-5 pb-1 max-sm:px-4" style={{ maxWidth: width }}><p className="border-b border-line pb-3 text-xs text-soft">From <span className="text-ink">{name}</span></p><div className="space-y-2 pt-4 pb-1">{[92, 97, 58].map((w) => <span key={w} className="block h-2 rounded-full bg-desk" style={{ width: `${w}%` }} />)}</div></div>;
+  return <div aria-hidden className="relative z-1 mx-auto -mb-1.5 w-full rounded-t-[6px] bg-white px-6 pt-5 pb-1 shadow-lift [clip-path:inset(-40px_-40px_0)] max-sm:px-4" style={{ maxWidth: width }}><p className="border-b border-line pb-3 text-xs text-soft">From <span className="text-ink">{name}</span></p><div className="space-y-2 pt-4 pb-1">{[92, 97, 58].map((w) => <span key={w} className="block h-2 rounded-full bg-desk" style={{ width: `${w}%` }} />)}</div></div>;
 }
 export const isDated = (list: ModuleInstance[]) => list.some((m) => m.when?.from || m.when?.to);
