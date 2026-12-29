@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { applyOps, runQa, type Op } from '@galley/governance';
 import { enumerateVariants, type Doc, type SegmentSet } from '@galley/ast';
 import { brand, ctx, library, makeDoc } from '../../governance/test/fixtures.js';
-import { compileFor, compilePage, compileVariants, renderText, toEml, toZip, trackedUrl, type DialectId } from '../src/index.js';
+import { compileFor, compilePage, compileVariants, exportText, exportVariants, renderText, toEml, toZip, trackedUrl, type DialectId } from '../src/index.js';
 
 const opt = { brand, library, resolveAsset: (s: string) => s };
 const set: SegmentSet = { id: 'wealth', name: 'Wealth', locked: true, segments: [
@@ -138,5 +138,30 @@ describe('a page for a website', () => {
   it('shows fallbacks, never sample people, and refuses what only an email can do', () => {
     const { html } = compilePage(say('Hi {{first_name|there}}, {{city}}!'), opt); expect(html).toContain('Hi there, !'); expect(html).not.toMatch(/Jordan|Boston/);
     expect(() => compilePage(say('{{system.unsubscribe}}'), opt)).toThrow(/email link/); expect(() => compilePage(makeDoc(), opt)).toThrow(/Only landing pages/); const d = dynamicDoc(); d.channel = 'landing_page'; expect(() => compilePage(d, opt)).toThrow(/audience versions/);
+  });
+});
+
+describe('what leaves Galley greets nobody by a sample name', () => {
+  const personal = (): Doc => {
+    const doc = makeDoc(); doc.settings.title = '{{first_name|Hello}}, your review'; doc.settings.subject = '{{first_name|Hello}}, your review';
+    const footer = doc.modules.at(-1)!, text = footer.rows.flatMap((r) => r.columns.flatMap((c) => c.elements)).find((e) => e.type === 'text')!;
+    if (text.type !== 'text') throw new Error('The fixture footer has no text.');
+    text.content.push({ type: 'paragraph', runs: [{ text: 'Unsubscribe', link: { url: '{{system.unsubscribe}}' } }, { text: ' or ' }, { text: 'view in a browser', link: { url: '{{system.view_in_browser}}' } }] });
+    return doc;
+  };
+  const titleOf = (html: string) => /<title>(.*?)<\/title>/.exec(html)![1];
+  it('puts the fallback in the page title of every package, download and web page', () => {
+    for (const target of ['sfmc', 'marketo', 'ajo', 'eloqua'] as DialectId[]) { const p = compileFor(personal(), target, opt); expect(titleOf(p.html), target).toBe('Hello, your review'); expect(`${p.html}${p.subject}${p.text}`, target).not.toContain('Jordan'); }
+    expect(titleOf(exportVariants(personal(), opt)[0]!.html)).toBe('Hello, your review'); expect(titleOf(compileVariants(personal(), opt)[0]!.html)).toBe('Jordan, your review');
+    const page = makeDoc(); page.channel = 'landing_page'; page.settings.title = '{{first_name|Hello}}, your review'; page.settings.preheader = 'A plan for {{first_name|you}}'; const web = exportVariants(page, opt)[0]!.html;
+    expect(titleOf(web)).toBe('Hello, your review'); expect(web).toContain('<meta name="description" content="A plan for you">');
+  });
+  it('gives the text part a working unsubscribe address in each platform’s own words', () => {
+    const line = (t: DialectId) => compileFor(personal(), t, opt).text.split('\n').filter((l) => /^(Unsubscribe|view in a browser): /.test(l));
+    expect(line('sfmc')).toEqual(['Unsubscribe: %%unsub_center_url%%', 'view in a browser: %%view_email_url%%']);
+    expect(line('ajo')).toEqual(['Unsubscribe: {{unsubscribeLink}}', 'view in a browser: {{mirrorPageLink}}']);
+    expect(line('marketo')).toHaveLength(2); expect(exportText(personal(), opt)).toContain('Unsubscribe: {{system.unsubscribe}}');
+    const noBrowser = personal(), t = noBrowser.modules.at(-1)!.rows.flatMap((r) => r.columns.flatMap((c) => c.elements)).find((e) => e.type === 'text')!; if (t.type === 'text') { const last = t.content.at(-1)!; if (last.type !== 'list') last.runs = last.runs.slice(0, 1); }
+    expect(compileFor(noBrowser, 'braze', opt).text).toContain('Unsubscribe: {{${set_user_to_unsubscribed_url}}}');
   });
 });

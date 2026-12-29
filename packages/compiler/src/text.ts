@@ -20,4 +20,6 @@ export function renderText(s: string, d?: Dialect, attr = false): string {
   }
   return out + defuse(esc(s.slice(at)));
 }
+/** The same line for everyone: each tag becomes its fallback. */
+export const generic = (s: string) => s.replace(TAG, (_m, _n, f?: string) => f ?? '').replace(/\s+/g, ' ').trim();
 export const plainPreview = (s: string) => s.replace(TAG, (_m, n: string, f?: string) => PREVIEW_SAMPLE[n] ?? (f || n));

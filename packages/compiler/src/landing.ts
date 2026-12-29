@@ -1,7 +1,7 @@
 import type { Doc, Element, ModuleInstance, RichBlock } from '@galley/ast';
 import { customHtml, href, mark, moduleContext, runsHtml, textColor, type Ctx, type RenderOptions } from './email.js';
 import { CompileError, type Dialect } from './dialects.js';
-import { TAG, esc, renderText } from './text.js';
+import { TAG, esc, generic, renderText } from './text.js';
 
 function rich(content: RichBlock[], c: Ctx, color: string): string {
   return content.map((b) => (b.type === 'list' ? `<${b.ordered ? 'ol' : 'ul'}>${b.items.map((i) => `<li>${runsHtml(i, c, color)}</li>`).join('')}</${b.ordered ? 'ol' : 'ul'}>` : b.type === 'heading' ? `<h${b.level} style="color:${color}">${runsHtml(b.runs, c, color)}</h${b.level}>` : `<p>${runsHtml(b.runs, c, color)}</p>`)).join('');
@@ -48,8 +48,8 @@ export function renderLanding(doc: Doc, opt: RenderOptions): { html: string } {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(doc.settings.title || doc.settings.subject)}</title>
-${doc.settings.preheader ? `<meta name="description" content="${esc(doc.settings.preheader)}">\n` : ''}<style>${CSS(opt)}</style>
+<title>${esc(generic(doc.settings.title || doc.settings.subject))}</title>
+${doc.settings.preheader ? `<meta name="description" content="${esc(generic(doc.settings.preheader))}">\n` : ''}<style>${CSS(opt)}</style>
 </head>
 <body>
 ${header}

@@ -1,6 +1,6 @@
 import { moduleForSegment, type BrandBook, type Doc, type Element, type LibraryConfig, type ModuleInstance, type RichBlock, type Run, type Variation } from '@galley/ast';
 import type { Companion, Dialect } from './dialects.js';
-import { TAG, esc, renderText } from './text.js';
+import { TAG, esc, generic, renderText } from './text.js';
 import { trackedUrl } from './tracking.js';
 
 export interface RenderOptions {
@@ -116,7 +116,8 @@ export function renderEmail(doc: Doc, opt: RenderOptions): { html: string; compa
     if (out.companion) companions.push(out.companion);
     return out.html;
   }).join('\n');
-  const title = renderText(doc.settings.title || doc.settings.subject), pre = doc.settings.preheader;
+  // Only a preview shows a sample person. A page title that leaves Galley greets nobody by name, because it can't be filled in everywhere.
+  const title = renderText(d ? generic(doc.settings.title || doc.settings.subject) : doc.settings.title || doc.settings.subject), pre = doc.settings.preheader;
   const html = `<!DOCTYPE html>
 <html lang="${esc(doc.lang)}" dir="${/^(ar|he|fa|ur)\b/.test(doc.lang) ? 'rtl' : 'ltr'}" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>

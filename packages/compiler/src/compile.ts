@@ -41,19 +41,26 @@ export function compileFor(doc: Doc, target: DialectId, opt: Base, fields: Field
   // Mailgun shares one subject between everyone in a batch, and does not document variables in it.
   if (target === 'mailgun' && doc.settings.subject.match(TAG)) throw new CompileError('Mailgun templates cannot personalize the subject line. Use a subject that suits everyone.');
   const plain = (s: string) => unescape(renderText(s, d));
-  return { target, html, subject: plain(doc.settings.subject), preheader: plain(doc.settings.preheader), text: plainText(resolveVariant(doc, { selection: {} }), opt), companions };
+  return { target, html, subject: plain(doc.settings.subject), preheader: plain(doc.settings.preheader), text: plainText(resolveVariant(doc, { selection: {} }), opt, target === 'eloqua' ? undefined : d), companions };
 }
 
-/** Plain-text part. Uses the fallback audience and generic greetings, since it can't branch. */
-export function plainText(doc: Doc, opt: Pick<Base, 'library'>): string {
-  const url = (u: string, t?: Record<string, string>, off?: boolean) => trackedUrl(u, doc.tracking, t, opt.library.tracking, off);
+/**
+ * Plain-text part. Uses the fallback audience and generic greetings, since it can't branch.
+ * Links such as unsubscribe are written in the platform's own way. One the platform doesn't have is left out.
+ */
+export function plainText(doc: Doc, opt: Pick<Base, 'library'>, d?: Pick<Dialect, 'system'>): string {
+  const fill = (s: string) => s.replace(TAG, (_m, _n, f?: string) => f ?? '');
+  const system = (name: string) => { try { return d?.system(name as Parameters<Dialect['system']>[0]) ?? ''; } catch (e) { if (e instanceof CompileError) return ''; throw e; } };
+  const to = (label: string, u: string, t?: Record<string, string>, off?: boolean) => { const name = /^\{\{\s*system\.(\w+)/.exec(u)?.[1], url = name ? system(name) : fill(trackedUrl(u, doc.tracking, t, opt.library.tracking, off)); return url && `${fill(label)}: ${url}`; };
   const line = (e: Element): string => {
     if (!e.visible) return '';
-    if (e.type === 'button') return `${e.label}: ${url(e.url, e.tracking, e.trackingDisabled)}`;
-    if (e.type === 'image') return e.decorative ? '' : `[${e.alt}]`;
-    if (e.type === 'text') { const links = e.content.flatMap((b) => (b.type === 'list' ? b.items.flat() : b.runs)).filter((r) => r.link && !r.link.url.startsWith('{{system.')); return [richText(e.content), ...links.map((r) => `${r.text}: ${url(r.link!.url, r.link!.tracking)}`)].join('\n'); }
-    return elementText(e);
+    if (e.type === 'button') return to(e.label, e.url, e.tracking, e.trackingDisabled) || fill(e.label);
+    if (e.type === 'image') return e.decorative ? '' : fill(`[${e.alt}]`);
+    if (e.type === 'text') return [fill(richText(e.content)), ...e.content.flatMap((b) => (b.type === 'list' ? b.items.flat() : b.runs)).map((r) => (r.link ? to(r.text, r.link.url, r.link.tracking) : ''))].filter(Boolean).join('\n');
+    return fill(elementText(e));
   };
-  return doc.modules.map((m) => elementsOf(m).map(line).filter(Boolean).join('\n\n')).filter(Boolean).join('\n\n---\n\n').replace(TAG, (_m, _n, f?: string) => f ?? '');
+  return doc.modules.map((m) => elementsOf(m).map(line).filter(Boolean).join('\n\n')).filter(Boolean).join('\n\n---\n\n');
 }
+/** The text part of a downloaded file, with Galley's own link tags left for whoever imports it to fill in. */
+export const exportText = (doc: Doc, opt: Pick<Base, 'library'>): string => plainText(doc, opt, AS_WRITTEN);
 export { plainPreview };
