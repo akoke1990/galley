@@ -29,8 +29,8 @@ export function peopleRoutes(app: App, s: Services) {
       const [u] = await tx.insert(t.users).values({ tenantId: a.tenantId, name: b.name, email, role: b.role, libraryIds: b.library_ids, passwordHash }).onConflictDoNothing().returning();
       if (!u) throw new GalleyError('VALIDATION', 'That email address already has an account.');
       await audit(tx, a, 'user.created', { type: 'user', id: u.id }, { name: u.name, role: u.role, libraries: u.libraryIds });
-      return reply.code(201).send({ data: view(u) });
-    });
+      return { data: view(u) };
+    }).then((x) => reply.code(201).send(x));
   });
   app.patch('/v1/users/:id', { schema: { tags, summary: 'Change role, library access or status', params: Id, body: z.object({ role: z.enum(ROLES), library_ids: z.array(z.string()), disabled: z.boolean(), role_source: z.enum(['hand', 'directory']) }).partial().strict() } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'user.manage'); const b = req.body;
@@ -63,8 +63,8 @@ export function peopleRoutes(app: App, s: Services) {
       const mods = await tx.select().from(t.libraryModules).where(eq(t.libraryModules.libraryId, src.row.id));
       if (mods.length) await tx.insert(t.libraryModules).values(mods.map((m) => ({ ...m, libraryId: lib!.id })));
       await audit(tx, a, 'library.created', { type: 'library', id: lib!.id }, { name: b.name, copiedFrom: src.row.name });
-      return reply.code(201).send({ data: { id: lib!.id, key: lib!.key, name: lib!.name } });
-    });
+      return { data: { id: lib!.id, key: lib!.key, name: lib!.name } };
+    }).then((x) => reply.code(201).send(x));
   });
 
   // External legal review: files the stacked PDF for the exact version under review.

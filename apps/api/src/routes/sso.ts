@@ -157,7 +157,7 @@ export function ssoRoutes(app: App, s: Services) {
   app.get('/v1/settings/scim/tokens', { schema: { tags: set, summary: 'List directory sync tokens' } }, async (req) => { const a = await admin(req); return { data: (await db.select().from(t.scimTokens).where(eq(t.scimTokens.tenantId, a.tenantId)).orderBy(desc(t.scimTokens.createdAt))).map(tview) }; });
   app.post('/v1/settings/scim/tokens', { schema: { tags: set, summary: 'Create a directory sync token', description: 'The token is shown in this answer only.', body: z.object({ name: z.string().trim().min(1).max(100) }).strict() } }, async (req, reply) => {
     const a = await admin(req), token = newToken('gsc');
-    return db.transaction(async (tx) => { const [k] = await tx.insert(t.scimTokens).values({ tenantId: a.tenantId, name: req.body.name, tokenHash: hashToken(token), createdBy: a.userId }).returning(); await audit(tx, a, 'scim.token_created', { type: 'scim_token', id: k!.id }, { name: k!.name }); return reply.code(201).header('cache-control', 'no-store').send({ data: { ...tview(k!), token } }); });
+    return db.transaction(async (tx) => { const [k] = await tx.insert(t.scimTokens).values({ tenantId: a.tenantId, name: req.body.name, tokenHash: hashToken(token), createdBy: a.userId }).returning(); await audit(tx, a, 'scim.token_created', { type: 'scim_token', id: k!.id }, { name: k!.name }); return { data: { ...tview(k!), token } }; }).then((x) => reply.code(201).header('cache-control', 'no-store').send(x));
   });
   app.delete('/v1/settings/scim/tokens/:id', { schema: { tags: set, summary: 'Revoke a directory sync token', params: z.object({ id: z.string() }) } }, async (req) => {
     const a = await admin(req);
