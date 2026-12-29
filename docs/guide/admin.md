@@ -13,7 +13,7 @@ Give people the least they need. Most need Marketer or a reviewer role. Keep at 
 
 To change someone's role, choose **Edit** beside their name. When someone leaves, choose **Edit**, then **Remove access**. Their past work and approvals stay on record.
 
-**Passwords can't be changed or reset yet**, by them or by you. For more than a few people, set up work accounts so your company's own sign-in handles this.
+Passwords can't be changed or reset yet, by them or by you. For more than a few people, set up work accounts so your company's own sign-in handles this.
 
 ## Let people use their work account
 
