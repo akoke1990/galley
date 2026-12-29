@@ -18,6 +18,7 @@
     "e2e": "pnpm --filter @galley/web build && pnpm --filter @galley/e2e e2e",
     "verify": "node scripts/verify.mjs",
     "check:live": "node scripts/live-check.mjs",
+    "password:link": "pnpm --silent --filter @galley/api password:link",
     "db:reset": "node scripts/reset.mjs"
   },
   "devDependencies": {

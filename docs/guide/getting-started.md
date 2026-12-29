@@ -4,9 +4,9 @@ Sign in, find your way around, and see what your role lets you do.
 
 ## Sign in
 
-Go to the address your admin gave you. Enter your email and password. If your company uses work accounts, enter your email and choose **Continue with your work account**.
+Go to the address your admin gave you. Enter your email and password. If your company uses work accounts, enter your email and a button for it appears, such as **Continue with Microsoft** or **Continue with Google**.
 
-To sign out, open your account at the bottom of the menu and choose **Sign out**.
+To sign out, open your account at the bottom of the menu and choose **Sign out**. **Change password** is there too, if you use one.
 
 ## Find your way around
 

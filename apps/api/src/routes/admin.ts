@@ -12,7 +12,7 @@ import { t } from '../db/index.js';
 import { audit, listAudit, verifyChain } from '../services/audit.js';
 import { latestModules, loadLibrary, visibleSegmentSets } from '../services/library.js';
 import { assertPublicUrl } from '../services/assets.js';
-import { ssoConfig } from '../services/directory.js';
+import { passwordAllowed } from '../services/directory.js';
 import { MCP, McpService, briefReady } from '../services/mcp.js';
 import { loadConnection, toConfig, upstream } from '../services/release.js';
 import { renderOptions } from '../services/documents.js';
@@ -33,12 +33,12 @@ export function adminRoutes(app: App, s: Services) {
     const ok = await checkPassword(req.body.password, u?.passwordHash);
     if (!u || !ok || u.disabled) throw new GalleyError('UNAUTHENTICATED', 'That email and password do not match.');
     // Said only after the password matched, so it reveals nothing about who has an account. Super admins keep passwords as a way back in.
-    if (u.role !== 'super_admin') { const c = await ssoConfig(db, u.tenantId); if (c?.enabled && c.required) throw new GalleyError('PERMISSION_DENIED', 'Your company uses single sign-on. Sign in with your work account instead.', { reason: 'sso_required' }); }
+    if (!(await passwordAllowed(db, u))) throw new GalleyError('PERMISSION_DENIED', 'Your company uses single sign-on. Sign in with your work account instead.', { reason: 'sso_required' });
     await startSession(db, env, reply, u.id);
     return reply.send({ data: { id: u.id, name: u.name, role: u.role } });
   });
   app.post('/v1/auth/logout', { schema: { tags: auth, summary: 'Sign out' } }, async (req, reply) => { await s.actor(req); const c = req.cookies[COOKIE]; if (c) await db.delete(t.sessions).where(eq(t.sessions.tokenHash, hashToken(c))); return reply.clearCookie(COOKIE, { path: '/' }).send({ ok: true }); });
-  app.get('/v1/me', { schema: { tags: auth, summary: 'Who is signed in' } }, async (req) => { const a = await s.actor(req), [x] = await db.select().from(t.tenants).where(eq(t.tenants.id, a.tenantId)); return { data: { id: a.userId, name: a.name, role: a.role, via: a.via, client: a.clientName ?? null, scopes: a.scopes, permissions: ROLE_PERMISSIONS[a.role], tenant: { id: x!.id, name: x!.name } } }; });
+  app.get('/v1/me', { schema: { tags: auth, summary: 'Who is signed in' } }, async (req) => { const a = await s.actor(req), [[x], [u]] = await Promise.all([db.select().from(t.tenants).where(eq(t.tenants.id, a.tenantId)), db.select().from(t.users).where(eq(t.users.id, a.userId))]); return { data: { id: a.userId, name: a.name, role: a.role, can_change_password: a.via === 'session' && !!u?.passwordHash && (await passwordAllowed(db, u)), via: a.via, client: a.clientName ?? null, scopes: a.scopes, permissions: ROLE_PERMISSIONS[a.role], tenant: { id: x!.id, name: x!.name } } }; });
   app.get('/v1/oauth/connections', { schema: { tags: auth, summary: 'Your connected assistants' } }, async (req) => { const a = await s.actor(req); const rows = await db.selectDistinctOn([t.oauthClients.id], { id: t.oauthClients.id, name: t.oauthClients.name, scopes: t.oauthTokens.scopes, since: t.oauthTokens.createdAt }).from(t.oauthTokens).innerJoin(t.oauthClients, eq(t.oauthClients.id, t.oauthTokens.clientId)).where(and(eq(t.oauthTokens.userId, a.userId), eq(t.oauthTokens.kind, 'refresh'), isNull(t.oauthTokens.revokedAt))); return { data: rows }; });
   app.delete('/v1/oauth/connections/:id', { schema: { tags: auth, summary: 'Disconnect an assistant', params: Id } }, async (req) => { const a = await s.actor(req); if (a.via !== 'session') throw new GalleyError('PERMISSION_DENIED', 'Sign in to manage connections.'); await db.transaction(async (tx) => { await tx.update(t.oauthTokens).set({ revokedAt: new Date() }).where(and(eq(t.oauthTokens.clientId, req.params.id), eq(t.oauthTokens.userId, a.userId), isNull(t.oauthTokens.revokedAt))); await audit(tx, a, 'connection.revoked', { type: 'oauth_client', id: req.params.id }); }); return { ok: true }; });
 

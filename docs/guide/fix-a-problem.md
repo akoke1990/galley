@@ -7,11 +7,13 @@ Find the message you saw, and what to do next.
 | What you see | What to do |
 |---|---|
 | "That email and password do not match." | Check both. If you've forgotten your password, see below |
-| "Your company uses single sign-on. Sign in with your work account instead." | Enter your email and choose **Continue with your work account** |
+| "Your company uses single sign-on. Sign in with your work account instead." | Enter your email and choose the button for your work account |
+| "This link has expired or was already used. Ask your admin for a new one." | Password links work once, for 24 hours. Ask for another |
+| It says that's not a company Google account | You picked a personal account. Choose the one your company gave you |
 | "This account is disabled." | Ask a super admin to restore your access |
 | "Your session ended. Sign in again." | Sign in again. Your saved work is still there |
 
-**Forgotten your password?** Galley can't reset or change passwords yet. If your company uses work accounts, sign in that way instead. Otherwise a super admin has to add you again with a different email address.
+**Forgotten your password?** Ask a super admin for a password link. It opens a page where you choose a new one. If you have a work account, sign in with that instead.
 
 ## My change wasn't saved
 

@@ -113,7 +113,8 @@ The reference API is versioned under `/external-api/v1`. Galley's is under `/v1`
 | Workfront, Asana, Veeva Vault | `packages/connectors` | Sandbox | `connectors.test.ts`, `people.test.ts` |
 | Adobe Experience Manager Assets: browse and copy in | `connectors/assets.ts` | Sandbox | `connectors.test.ts`, `builder.spec.ts` |
 | ZIP, HTML, EML export | `compiler/export.ts` | Built | `compiler.test.ts` |
-| Single sign-on with OpenID Connect, roles from groups | `services/sso.ts` | Sandbox. Not run against live Entra or Okta. No SAML | `sso.test.ts`, `admin.spec.ts` |
+| Single sign-on with Microsoft, Google and other OpenID Connect services, roles from groups | `services/sso.ts` | Sandbox. Not run against live Entra, Google or Okta accounts. No SAML | `sso.test.ts`, `accounts.test.ts`, `admin.spec.ts` |
+| Password change, one-time reset links | `services/passwords.ts` | Works. Galley does not send the link | `accounts.test.ts`, `admin.spec.ts` |
 | SCIM provisioning of people and groups | `services/scim.ts` | Built from the vendors' documented requests. Not run against live Entra or Okta | `scim.test.ts`, `admin.spec.ts` |
 | IP allowlist | | Not built | |
 | Pardot, Campaign Classic, Iterable, Zeta, Responsys and others | | Not built. They would implement `EmailConnector` | |

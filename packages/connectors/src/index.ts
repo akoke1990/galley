@@ -12,7 +12,7 @@ import { asana, veeva, workfront } from './work.js';
 export * from './types.js';
 export { ConnectorError, clearTokenCache } from './http.js';
 export { startSandbox, sandboxConfig } from './sandbox/server.js';
-export { SANDBOX_PEOPLE, SANDBOX_SSO } from './sandbox/idp.js';
+export { SANDBOX_PEOPLE, SANDBOX_SSO, sandboxGroupId } from './sandbox/idp.js';
 export { SANDBOX_MAILGUN } from './sandbox/mailgun.js';
 export { SANDBOX_WP } from './sandbox/wordpress.js';
 export { INJECTED, SANDBOX_MCP } from './sandbox/mcp.js';

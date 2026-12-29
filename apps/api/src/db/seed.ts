@@ -60,7 +60,8 @@ export async function seed(d: Deps, opt: { campaigns?: boolean } = {}): Promise<
       connections[provider] = row!.id;
     }
     // Offered next to password sign-in, not instead of it. The API ignores it unless the web app runs on this computer.
-    await tx.insert(t.ssoConfigs).values({ tenantId, issuer: `${new URL(env.SANDBOX_URL).origin}${SANDBOX_SSO.path}`, clientId: SANDBOX_SSO.clientId, clientSecret: encrypt(SANDBOX_SSO.clientSecret, env.SECRET_KEY), enabled: true, createPeople: true, groupsClaim: SANDBOX_SSO.groupsClaim, groupMap: SSO_GROUPS.map((g) => ({ group: g.group, role: g.role, library_ids: g.library ? [libraries[g.library]!] : [] })) });
+    await tx.insert(t.ssoConfigs).values({ tenantId, createPeople: true, groupMap: SSO_GROUPS.map((g) => ({ group: g.group, role: g.role, library_ids: g.library ? [libraries[g.library]!] : [] })) });
+    await tx.insert(t.ssoProviders).values({ tenantId, issuer: `${new URL(env.SANDBOX_URL).origin}${SANDBOX_SSO.path}`, clientId: SANDBOX_SSO.clientId, clientSecret: encrypt(SANDBOX_SSO.clientSecret, env.SECRET_KEY), enabled: true, groupsClaim: SANDBOX_SSO.groupsClaim });
     await tx.insert(t.ssoDomains).values({ domain: 'acme.example', tenantId });
     await tx.insert(t.llmConfigs).values({ tenantId, provider: 'mock', model: 'sample' });
     await tx.update(t.users).set({ libraryIds: [libraries.retail_banking!] }).where(eq(t.users.id, by.retail!.id));

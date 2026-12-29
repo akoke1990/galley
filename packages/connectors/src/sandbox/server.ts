@@ -91,7 +91,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
     routes(a, st);
   }, { prefix: `/${p}` });
 
-  await app.register(idpRoutes, { prefix: SANDBOX_SSO.path });
+  for (const [flavor, prefix] of Object.entries(SANDBOX_SSO.paths)) await app.register(idpRoutes, { prefix, flavor: flavor as keyof typeof SANDBOX_SSO.paths });
   await app.register(mcpRoutes);
 
   // Test controls

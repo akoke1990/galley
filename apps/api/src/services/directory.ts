@@ -18,15 +18,18 @@ export async function isLastSuperAdmin(tx: Tx, u: UserRow): Promise<boolean> {
   // While single sign-on is required, a super admin with a password is the only way back in, so the last one of those counts too.
   return !others.length || (!!u.passwordHash && !others.some((o) => o.password) && !!(await ssoConfig(tx, u.tenantId))?.required);
 }
-/** Ends sessions, assistant tokens and sign-ins under way. Being disabled already blocks them; this keeps them from working again if the account is switched back on. */
+/** Ends sessions, assistant tokens, password links and sign-ins under way. Being disabled already blocks them; this keeps them from working again if the account is switched back on. */
 export async function endAccess(tx: Tx, userId: string): Promise<void> {
   await tx.delete(t.sessions).where(eq(t.sessions.userId, userId));
+  await tx.delete(t.passwordLinks).where(eq(t.passwordLinks.userId, userId));
   await tx.update(t.oauthTokens).set({ revokedAt: new Date() }).where(and(eq(t.oauthTokens.userId, userId), isNull(t.oauthTokens.revokedAt)));
   await tx.delete(t.oauthCodes).where(eq(t.oauthCodes.userId, userId));
   await tx.delete(t.oauthDevices).where(eq(t.oauthDevices.userId, userId));
 }
 
 export const ssoConfig = async (db: Db | Tx, tenantId: string): Promise<SsoRow | undefined> => (await db.select().from(t.ssoConfigs).where(eq(t.ssoConfigs.tenantId, tenantId)))[0];
+/** With work accounts required, only super admins may use a password, as a way back in. */
+export const passwordAllowed = async (db: Db | Tx, u: Pick<UserRow, 'role' | 'tenantId'>) => u.role === 'super_admin' || !(await ssoConfig(db, u.tenantId))?.required;
 export interface Access { role: GroupRule['role']; libraryIds: string[]; rule: string | null }
 /** The first rule in the list whose group the person is in. Nobody becomes a super admin here, whatever is stored. */
 export function accessFor(c: Pick<SsoRow, 'groupMap' | 'defaultRole' | 'defaultLibraryIds'> | undefined, groups: string[]): Access {

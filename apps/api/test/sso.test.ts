@@ -6,7 +6,7 @@ import { hashPassword } from '../src/crypto.js';
 import { t } from '../src/db/index.js';
 import { PASSWORD, USERS } from '../src/db/demo.js';
 import { accessFor } from '../src/services/directory.js';
-import { STATE_COOKIE, configForDomain, safeNext } from '../src/services/sso.js';
+import { STATE_COOKIE, providersForDomain, safeNext } from '../src/services/sso.js';
 import { world, type Call, type World } from './helpers.js';
 let w: World, admin: Call, brand: Call, retailLib: string;
 const WEB = 'http://localhost:4700', seeded = () => ({ issuer: `${w.sandbox}/idp`, client_id: 'galley-sandbox', client_secret: 'sandbox-oidc-secret' });
@@ -26,7 +26,14 @@ const outcome = (r: Awaited<ReturnType<typeof finish>>) => { const u = new URL(r
 const signIn = async (email: string, q: Record<string, string> = {}, change?: object) => { const s = await start(q); if (change) await twist(change); return outcome(await finish(await choose(s.to, email), s.browser!.value)); };
 const me = async (session: string) => (await w.anon('GET', '/v1/me', undefined, { cookie: `${COOKIE}=${session}` })).body.data;
 const person = async (email: string) => (await w.d.db.select().from(t.users).where(eq(t.users.email, email)))[0];
-const settings = (body: object) => admin('PATCH', '/v1/settings/sso', body);
+const SERVICE = ['issuer', 'client_id', 'client_secret', 'groups_claim', 'enabled'];
+/** Sends each part where it belongs, the service itself or the rules around it, and answers with both together. */
+const settings = async (body: object) => {
+  const all = Object.entries(body), of = (yes: boolean) => Object.fromEntries(all.filter(([k]) => SERVICE.includes(k) === yes)), id = (await admin('GET', '/v1/settings/sso')).body.data.providers[0].id as string; let r = await admin('GET', '/v1/settings/sso');
+  if (Object.keys(of(true)).length) r = await admin('PATCH', `/v1/settings/sso/providers/${id}`, of(true));
+  if (r.status === 200 && Object.keys(of(false)).length) r = await admin('PATCH', '/v1/settings/sso', of(false));
+  return r.status === 200 ? { ...r, body: { data: { ...r.body.data, ...r.body.data.providers[0] } } } : r;
+};
 const audits = async (action: string) => (await admin('GET', `/v1/audit?action=${action}&limit=500`)).body.data as { action: string; actorName: string; via: string; targetId: string; data: any }[];
 
 it('the sandbox lists the demo company’s people, and its groups match their roles', async () => {
@@ -94,7 +101,7 @@ it('refuses an address that is unverified, missing or outside the company', asyn
 it('another company’s people and domains stay out of reach', async () => {
   const [other] = await w.d.db.insert(t.tenants).values({ name: 'Other', slug: 'other' }).returning(), [boss] = await w.d.db.insert(t.users).values({ tenantId: other!.id, email: 'boss@other.example', name: 'Boss', role: 'super_admin', passwordHash: await hashPassword('other-password') }).returning();
   const l = await w.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email: 'boss@other.example', password: 'other-password' }, remoteAddress: '10.1.0.1' }), cookie = `${COOKIE}=${l.cookies[0]!.value}`, them = (m: 'GET' | 'PATCH' | 'DELETE', u: string, b?: unknown) => w.anon(m, u, b, { cookie, origin: WEB });
-  expect((await them('PATCH', '/v1/settings/sso', { domains: ['acme.example'] })).status).toBe(422); expect((await them('PATCH', '/v1/settings/sso', { ...seeded(), domains: ['other.example'], enabled: true, create_people: true })).status).toBe(200);
+  expect((await them('PATCH', '/v1/settings/sso', { domains: ['acme.example'] })).status).toBe(422); expect((await them('PATCH', '/v1/settings/sso', { domains: ['other.example'], create_people: true })).status).toBe(200); const { issuer, client_id, client_secret } = seeded(), theirs = (await them('POST', '/v1/settings/sso/providers', { kind: 'custom', issuer, client_id, client_secret })).body.data.providers[0]; expect((await them('PATCH', `/v1/settings/sso/providers/${theirs.id}`, { enabled: true })).status).toBe(200); expect((await admin('PATCH', `/v1/settings/sso/providers/${theirs.id}`, { enabled: false })).status).toBe(404);
   expect((await them('PATCH', '/v1/settings/sso', { group_map: [{ group: 'x', role: 'viewer', library_ids: [retailLib] }] })).status).toBe(404);
   // Signing in through their settings with our address, and through ours with theirs.
   expect((await signIn('viewer@acme.example', { domain: 'other.example' })).error).toBe('domain_not_allowed');
@@ -137,21 +144,20 @@ it('never redirects off the site', async () => {
 it('the lookup answers for the domain, not the person', async () => {
   const ask = (email: string, h = {}) => w.anon('POST', '/v1/auth/sso/lookup', { email }, h);
   const a = await ask('admin@acme.example'), b = await ask('not-a-person@ACME.example'), c = await ask('x@nowhere.example');
-  expect(a.body.data).toEqual({ sso: true, required: false, start_url: '/api/v1/auth/sso/start?domain=acme.example' }); expect(b.body).toEqual(a.body); expect(c.body.data).toEqual({ sso: false, required: false, start_url: null });
+  expect(a.body.data).toEqual({ sso: true, required: false, providers: [{ kind: 'custom', sandbox: true, start_url: expect.stringMatching(/^\/api\/v1\/auth\/sso\/start\?domain=acme\.example&provider=\w+$/) }] }); expect(b.body).toEqual(a.body); expect(c.body.data).toEqual({ sso: false, required: false, providers: [] });
   expect((await ask('admin@acme.example', { origin: 'https://evil.example' })).status).toBe(401);
 });
 it('only a super admin in the app sees or changes the settings, and never the secret', async () => {
-  expect((await brand('GET', '/v1/settings/sso')).status).toBe(403); expect((await brand('PATCH', '/v1/settings/sso', { enabled: false })).status).toBe(403); expect((await w.anon('GET', '/v1/settings/sso')).status).toBe(401);
-  const g = await admin('GET', '/v1/settings/sso'); expect(g.body.data).toMatchObject({ has_client_secret: true, domains: ['acme.example'], enabled: true, required: false, sandbox: true, redirect_uri: `${WEB}/api/v1/auth/sso/callback`, scim_url: `${w.d.env.API_URL}/scim/v2` }); expect(g.body.data.roles).not.toContain('super_admin');
+  expect((await brand('GET', '/v1/settings/sso')).status).toBe(403); expect((await brand('PATCH', '/v1/settings/sso', { required: false })).status).toBe(403); expect((await w.anon('GET', '/v1/settings/sso')).status).toBe(401);
+  const g = await settings({}); expect(g.body.data).toMatchObject({ domains: ['acme.example'], enabled: true, required: false, sandbox: true, redirect_uri: `${WEB}/api/v1/auth/sso/callback`, scim_url: `${w.d.env.API_URL}/scim/v2` }); expect(g.body.data.roles).not.toContain('super_admin');
   const p = await settings({ client_secret: 'sandbox-oidc-secret' }); expect(p.status).toBe(200);
   const all = JSON.stringify([g.body, p.body, await audits('')]); expect(all).not.toContain('sandbox-oidc-secret'); expect((await audits('sso.updated'))[0]!.data).toMatchObject({ clientSecret: 'replaced' });
-  expect((await admin('POST', '/v1/settings/sso/test')).body.data).toMatchObject({ ok: true, sandbox: true });
-  expect((await admin('POST', '/v1/settings/sso/test', { issuer: `${w.sandbox}/braze` })).body.data.ok).toBe(false);
+  expect((await admin('POST', `/v1/settings/sso/providers/${g.body.data.id}/test`)).body.data).toMatchObject({ ok: true }); expect((await brand('POST', `/v1/settings/sso/providers/${g.body.data.id}/test`)).status).toBe(403);
 });
 it('the issuer must be public https, or exactly the bundled sandbox on this computer', async () => {
   for (const issuer of ['http://127.0.0.1:5432', 'https://127.0.0.1/idp', 'https://169.254.169.254', 'https://10.0.0.5', 'http://example.com', `${w.sandbox}/braze`, w.sandbox.replace('http://', 'http://a@') + '/idp', 'https://login.microsoftonline.com/common/v2.0', 'https://login.microsoftonline.com/organizations/v2.0', 'https://login.microsoftonline.com/contoso.com/v2.0', 'https://8.8.8.8/?x=1']) expect([issuer, (await settings({ issuer, client_secret: 'x' })).status]).toEqual([issuer, 422]);
   // The same database behind a public address: the sandbox is no longer accepted.
-  const far = { ...w.d, env: { ...w.d.env, WEB_URL: 'https://galley.example' } }; expect(await configForDomain(w.d, 'acme.example')).not.toBeNull(); expect(await configForDomain(far, 'acme.example')).toBeNull();
+  const far = { ...w.d, env: { ...w.d.env, WEB_URL: 'https://galley.example' } }; expect(await providersForDomain(w.d, 'acme.example')).toHaveLength(1); expect(await providersForDomain(far, 'acme.example')).toEqual([]);
   expect((await settings({ domains: ['gmail.com'] })).status).toBe(422); expect((await settings({ domains: ['not a domain'] })).status).toBe(422);
 });
 it('requiring single sign-on needs proof, spares super admins, and the proof ends when the service changes', async () => {
@@ -165,7 +171,7 @@ it('requiring single sign-on needs proof, spares super admins, and the proof end
   const no = await login('marketer@acme.example'); expect([no.status, no.body.error.details]).toEqual([403, { reason: 'sso_required' }]); expect((await login('marketer@acme.example', 'wrong')).status).toBe(401); expect((await login('admin@acme.example')).status).toBe(200);
   expect((await signIn('viewer@acme.example')).session).toBeTruthy(); expect((await w.anon('POST', '/v1/auth/sso/lookup', { email: 'a@acme.example' })).body.data.required).toBe(true);
   // The service cannot be swapped while it is required, and turning it off gives passwords back.
-  expect((await settings({ client_id: 'other', client_secret: 'x' })).status).toBe(409); expect((await settings({ enabled: false, required: true })).status).toBe(422);
+  expect((await settings({ client_id: 'other', client_secret: 'x' })).status).toBe(409); expect((await settings({ enabled: false })).status).toBe(409); await settings({ required: false });
   expect((await settings({ enabled: false })).body.data).toMatchObject({ enabled: false, required: false }); expect((await login('marketer@acme.example')).status).toBe(200); expect((await start()).to.searchParams.get('sso_error')).toBe('not_available');
   await settings({ enabled: true });
 });
@@ -177,7 +183,7 @@ it('a new client ID lets everyone link again, since Microsoft then gives each pe
 });
 it('a sign-in under way does not survive a change of settings', async () => {
   const s = await start(), back = await choose(s.to, 'viewer@acme.example'); await settings({ client_id: 'other', client_secret: 'x' });
-  expect(outcome(await finish(back, s.browser!.value)).error).toBe('not_available'); expect((await admin('GET', '/v1/settings/sso')).body.data.proven_at).toBeNull(); await settings(seeded());
+  expect(outcome(await finish(back, s.browser!.value)).error).toBe('not_available'); expect((await settings({})).body.data.proven_at).toBeNull(); await settings(seeded());
   expect((await w.d.db.select().from(t.ssoStates).where(and(eq(t.ssoStates.clientId, 'other')))).length).toBe(0);
 });
 it('the audit chain still verifies', async () => { expect((await admin('GET', '/v1/audit/verify')).body.data.valid).toBe(true); });

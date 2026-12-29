@@ -9,7 +9,7 @@ test('someone new signs in with a work account and gets the role of their compan
   await row.getByRole('button', { name: 'Edit Noor Haddad' }).click(); await a.getByRole('button', { name: 'Let the directory set the role' }).click(); await expect(row).toContainText('From the directory');
 });
 test('work accounts can be required, and a super admin still has a way in', async ({ browser, as }) => {
-  const a = await as('admin'); await a.goto('/admin/sign-in'); await clean(a); await a.getByRole('button', { name: 'Test the address' }).click(); await expect(a.getByText(/sign-in service answers/)).toBeVisible();
+  const a = await as('admin'); await a.goto('/admin/sign-in'); await clean(a); await a.getByRole('button', { name: /^Test / }).first().click(); await expect(a.getByText(/sign-in service answers/)).toBeVisible();
   await a.getByRole('button', { name: 'Require work accounts' }).click(); await clean(a); await a.getByRole('alertdialog').getByRole('button', { name: 'Require them' }).click(); await expect(a.getByRole('button', { name: 'Stop requiring it' })).toBeVisible();
   const c = await browser.newContext({ baseURL: WEB }), p = await c.newPage();
   try {
@@ -21,8 +21,8 @@ test('work accounts can be required, and a super admin still has a way in', asyn
 });
 test('saving one part of the sign-in settings keeps unsaved work in another', async ({ as }) => {
   const a = await as('admin'); await a.goto('/admin/sign-in'); await a.getByRole('button', { name: 'Add group' }).click(); const last = a.getByLabel('Group name or ID').last(); await last.fill('Interns');
-  const domains = a.getByLabel('Your email domains'); await domains.fill('acme.example, acme.test'); await a.getByRole('button', { name: 'Save service' }).click(); await expect(a.getByText('Sign-in service saved.')).toBeVisible(); await expect(last).toHaveValue('Interns');
-  await domains.fill('acme.example'); await a.getByRole('button', { name: 'Save service' }).click(); await expect(domains).toHaveValue('acme.example'); await expect(last).toHaveValue('Interns');
+  const domains = a.getByLabel('Domains'); await domains.fill('acme.example, acme.test'); await a.getByRole('button', { name: 'Save domains' }).click(); await expect(a.getByText('Domains saved.')).toBeVisible(); await expect(last).toHaveValue('Interns');
+  await domains.fill('acme.example'); await a.getByRole('button', { name: 'Save domains' }).click(); await expect(domains).toHaveValue('acme.example'); await expect(last).toHaveValue('Interns');
 });
 test('a sign-in that fails says why', async ({ page }) => { await page.goto('/login?sso_error=no_account'); await expect(page.getByRole('alert').filter({ hasText: 'You do not have a Galley account yet' })).toBeVisible(); await clean(page); });
 test('a directory token is shown once, works, and stops when revoked', async ({ as }) => {
@@ -105,4 +105,25 @@ test('a tool server is added, limited to one tool, and gives a marketer a brief'
   await a.goto('/admin/settings'); await expect(a.getByText('1 tool to review')).toBeVisible(); await clean(a); await a.setViewportSize({ width: 1440, height: 950 });
   await a.getByRole('link', { name: /Sandbox work tool/ }).click(); await a.getByRole('button', { name: 'Disconnect' }).click(); await clean(a); await a.getByRole('alertdialog').getByRole('button', { name: 'Disconnect it' }).click(); await expect(a.getByText('No tool servers yet.')).toBeVisible();
   await m.reload(); await expect(m.getByLabel('Task ID')).toBeVisible(); await expect(m.getByRole('option', { name: 'Sandbox work tool' })).toHaveCount(0);
+});
+
+test('Microsoft and Google can be offered side by side', async ({ browser, as }) => {
+  const a = await as('admin'); await a.goto('/admin/sign-in'); await a.getByRole('button', { name: 'Add service' }).click(); const box = a.getByRole('dialog'); await expect(box.getByLabel('Directory (tenant) ID')).toBeVisible(); await clean(a);
+  await box.getByRole('button', { name: 'Google', exact: true }).click(); await expect(box.getByLabel('Directory (tenant) ID')).toHaveCount(0); await expect(box.getByText(/Personal Google accounts are always refused/)).toBeVisible(); await box.getByRole('button', { name: 'Microsoft', exact: true }).click();
+  await box.getByRole('button', { name: 'Add a practice version' }).click(); await a.getByRole('button', { name: 'Switch on Microsoft' }).click(); await expect(a.getByRole('button', { name: 'Switch off Microsoft' })).toBeVisible();
+  await a.getByRole('button', { name: 'Add service' }).click(); await box.getByRole('button', { name: 'Google', exact: true }).click(); await box.getByRole('button', { name: 'Add a practice version' }).click(); await a.getByRole('button', { name: 'Switch on Google' }).click(); await expect(a.getByRole('button', { name: 'Switch off Google' })).toBeVisible(); await clean(a);
+  const c = await browser.newContext({ baseURL: WEB }), p = await c.newPage();
+  try {
+    await p.goto('/login'); await p.getByLabel('Email').fill('viewer@acme.example'); await expect(p.getByRole('button', { name: 'Continue with Microsoft (sandbox)' })).toBeVisible(); await clean(p);
+    await p.getByRole('button', { name: 'Continue with Google (sandbox)' }).click(); await p.getByRole('button', { name: /Alex Lindqvist/ }).click(); await p.waitForURL((u) => u.origin === WEB && u.pathname === '/'); await expect(p.getByRole('heading', { level: 1 })).toBeVisible();
+  } finally { await c.close(); for (const n of ['Microsoft', 'Google']) { await a.getByRole('button', { name: `Remove ${n}` }).click(); await a.getByRole('alertdialog').getByRole('button', { name: 'Remove it' }).click(); await expect(a.getByRole('button', { name: `Remove ${n}` })).toHaveCount(0); } }
+});
+test('a reset link sets a new password, and the person can change it themselves', async ({ browser, as }) => {
+  const a = await as('admin'), email = 'forgetful@acme.example'; expect((await a.request.post('/api/v1/users', { headers: { origin: WEB }, data: { name: 'Lee Forgetful', email, role: 'viewer', password: 'the first password' } })).status()).toBe(201);
+  await a.goto('/admin/people'); await a.getByRole('button', { name: 'Edit Lee Forgetful' }).click(); await a.getByRole('button', { name: 'Make password link' }).click(); const link = (await a.getByRole('dialog').getByText(/set-password#/).textContent())!; await clean(a);
+  const c = await browser.newContext({ baseURL: WEB }), p = await c.newPage(); await p.goto(link); await expect(p.getByText(email)).toBeVisible(); await clean(p);
+  await p.getByLabel('New password', { exact: true }).fill('orchard velvet bicycle'); await p.getByLabel('New password again').fill('orchard velvet'); await expect(p.getByText('These do not match yet.')).toBeVisible(); await expect(p.getByRole('button', { name: 'Set password' })).toBeDisabled(); await p.getByLabel('New password again').fill('orchard velvet bicycle'); await p.getByRole('button', { name: 'Set password' }).click(); await expect(p.getByRole('heading', { name: 'Your new password is set' })).toBeVisible();
+  await p.goto('/help'); await p.goto(link); await expect(p.getByRole('heading', { name: 'This link does not open' })).toBeVisible(); await p.getByRole('link', { name: 'Go to sign in' }).click();
+  await p.getByLabel('Email').fill(email); await p.getByLabel('Password').fill('orchard velvet bicycle'); await p.getByRole('button', { name: 'Sign in', exact: true }).click(); await p.waitForURL((u) => u.pathname === '/');
+  await p.getByRole('button', { name: /^Your account/ }).click(); await p.getByRole('menuitem', { name: 'Change password' }).click(); await p.getByLabel('Current password').fill('orchard velvet bicycle'); await p.getByLabel('New password', { exact: true }).fill('lantern meadow copper'); await p.getByLabel('New password again').fill('lantern meadow copper'); await clean(p); await p.getByRole('dialog').getByRole('button', { name: 'Change password' }).click(); await expect(p.getByText('Password changed. You are signed out everywhere else.')).toBeVisible(); await c.close();
 });

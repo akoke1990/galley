@@ -13,11 +13,30 @@ Give people the least they need. Most need Marketer or a reviewer role. Keep at 
 
 To change someone's role, choose **Edit** beside their name. When someone leaves, choose **Edit**, then **Remove access**. Their past work and approvals stay on record.
 
-Passwords can't be changed or reset yet, by them or by you. For more than a few people, set up work accounts so your company's own sign-in handles this.
+### Someone forgot their password
+
+1. In **People**, choose **Edit** beside their name, then **Make password link**.
+2. Copy the link and send it to them privately. Galley doesn't send it for you.
+
+The link works once, for 24 hours. Using it signs them out everywhere and disconnects their assistants. If the only super admin is locked out, whoever runs the server can make a link with `pnpm password:link name@company.com`.
 
 ## Let people use their work account
 
-**Sign-in** connects Galley to your company's sign-in service. The page walks you through it in order, and you can't require work accounts until one has worked.
+Open **Sign-in** and choose **Add service**. Pick **Microsoft**, **Google** or **Another service**, and follow the steps shown. You can use more than one at once.
+
+1. Add the service, then **Save domains** with your company's email domains.
+2. Select **Switch on**. People with those addresses now see its button when they sign in.
+3. Sign in with it once yourself, in a private window.
+4. When you're ready, choose **Require work accounts** to turn passwords off for everyone except super admins.
+
+| | Microsoft | Google |
+|---|---|---|
+| Roles from company groups | Yes. Enter each group's object ID | No. Google doesn't share groups, so set roles in **People** |
+| Personal accounts | Always refused | Always refused, even with a company address |
+
+**Want to try it first?** While Galley runs on your own computer, choose **Add a practice version**. It needs no account.
+
+> Microsoft and Google sign-in have been tested with practice versions, not yet with real company accounts. Try yours with one or two people before you require it.
 
 Keep one super admin with a password. If your sign-in service goes down, that's how you get back in.
 

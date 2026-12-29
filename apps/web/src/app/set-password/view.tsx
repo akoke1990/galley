@@ -1,0 +1,13 @@
+'use client';
+import { useEffect, useState } from 'react'; import { post } from '@/lib/api'; import { Mark } from '@/ui/icons'; import { Button, Loading, Note, ToastHost, linkLook, useAction } from '@/ui/kit'; import { NewPassword } from '@/ui/password';
+interface Who { email: string; name: string; company: string }
+/** Opened from a link an admin made. The key is after the # in the address, which browsers never send, so it is posted instead. */
+export function SetPassword() { return <ToastHost><main className="mx-auto max-w-md px-6 py-16 max-sm:px-4 max-sm:py-9"><p className="mb-10 flex items-center gap-3 font-title text-2xl font-medium tracking-tight"><Mark size={34} />Galley</p><Body /></main></ToastHost>; }
+function Body() {
+  const [token, setToken] = useState(''), [who, setWho] = useState<Who>(), [error, setError] = useState(''), [value, setValue] = useState(''), [again, setAgain] = useState(''), [done, setDone] = useState(false), { busy, run } = useAction();
+  useEffect(() => { const open = () => { const t = decodeURIComponent(location.hash.slice(1)); setWho(undefined); setError(''); setDone(false); setToken(t); if (t.length < 20) { setError('This address is not complete. Open the link you were sent again.'); return; } void post<Who>('/v1/auth/password-link', { token: t }).then(setWho, (e: Error) => setError(e.message)); }; open(); addEventListener('hashchange', open); return () => removeEventListener('hashchange', open); }, []);
+  if (done) return <div className="space-y-5"><h1>Your new password is set</h1><p className="text-soft">You were signed out everywhere, so sign in again to go on.</p><a href="/login" className={linkLook('main')}>Sign in</a></div>;
+  if (error) return <div className="space-y-5"><h1>This link does not open</h1><Note tone="stop" role="alert">{error}</Note><a href="/login" className="font-medium text-act-dark underline underline-offset-4">Go to sign in</a></div>;
+  if (!who) return <Loading what="Opening your link" />;
+  return <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run('s', async () => { await post('/v1/auth/password-link/use', { token, password: value }); history.replaceState(null, '', location.pathname); setDone(true); }); }}><h1>Set a new password</h1><p className="text-soft">For {who.email} at {who.company}.</p><input type="hidden" autoComplete="username" value={who.email} readOnly /><NewPassword value={value} again={again} onValue={setValue} onAgain={setAgain} /><Button type="submit" look="main" className="w-full" busy={busy === 's'} disabled={value.length < 12 || value !== again}>Set password</Button></form>;
+}

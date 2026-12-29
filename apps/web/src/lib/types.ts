@@ -9,7 +9,7 @@ export interface SegmentSetView { id: string; name: string; segments: Segment[];
 export type { Doc };
 export interface Library { id: string; key: string; name: string; region: string; config: LibraryConfig; brand: BrandBook; brand_book_id: string; modules: ModuleDef[]; templates: { id: string; name: string; description: string; channel: Doc['channel']; module_count: number }[]; segment_sets: SegmentSetView[] }
 export interface LibraryBrief { id: string; key: string; name: string; region: string; brand_book_id: string; languages: string[] }
-export interface Me { id: string; name: string; role: Role; permissions: Permission[]; tenant: { name: string } }
+export interface Me { id: string; name: string; role: Role; permissions: Permission[]; tenant: { name: string }; can_change_password: boolean }
 export interface Comment { id: string; parentId: string | null; moduleId: number | null; elementId: number | null; variant: string | null; body: string; author: string; saveVersion: number; resolvedAt: string | null; createdAt: string }
 export interface Render { id: string; kind: 'shots' | 'pdf'; status: 'queued' | 'running' | 'done' | 'failed'; email_id: string | null; content_hash: string | null; error: string | null; created_at: string; share_url: string; file_url: string | null; note: string; name?: string; shots: { profile: string; client: string; variant: string; width: number; height: number; removed: { feature: string; count: number }[]; url: string }[] }
 export interface Connection { id: string; provider: string; kind: 'email' | 'work' | 'review' | 'assets' | 'people' | 'mailbox' | 'cms'; name: string; base_url: string; sandbox: boolean; library_ids: string[] }

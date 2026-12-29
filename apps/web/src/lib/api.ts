@@ -14,7 +14,7 @@ export async function whole<T>(method: Method, path: string, body?: unknown): Pr
   const json = (await r.json().catch(() => null)) as { error?: { code: string; message: string; details: unknown } | string; error_description?: string } | null;
   if (!r.ok) {
     const e = json?.error;
-    if (r.status === 401 && !location.pathname.startsWith('/login') && !location.pathname.startsWith('/share') && !location.pathname.startsWith('/my-signature')) location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    if (r.status === 401 && !location.pathname.startsWith('/login') && !location.pathname.startsWith('/share') && !location.pathname.startsWith('/my-signature') && !location.pathname.startsWith('/set-password')) location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
     throw new ApiError(r.status, typeof e === 'object' ? e.code : 'ERROR', typeof e === 'object' ? e.message : json?.error_description ?? 'Something went wrong. Try again.', typeof e === 'object' ? e.details : null);
   }
   return json as T;

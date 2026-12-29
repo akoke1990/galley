@@ -24,22 +24,32 @@ Use either one or both. Both share one **group map**.
 2. Create a client secret and note when it expires.
 3. Under **Token configuration**, [add the optional claim](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims) `email` to the ID token. Galley needs it the first time someone signs in. If `xms_edov` is offered, add it too: it says whether the address is verified, and Galley refuses the address when it says no. Without it, Galley relies on your directory for correct addresses.
 4. Choose **Add groups claim** and **Groups assigned to the application**. Entra sends each group's object ID, so use object IDs in the group map. Over 200 groups, [Entra leaves the list out](https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-group-claims).
-5. In Galley, the issuer is `https://login.microsoftonline.com/<directory (tenant) ID>/v2.0`. Addresses with `common` or `organizations` are refused, because they accept people from any company.
+5. In Galley, open **Sign-in**, choose **Add service**, then **Microsoft**. Enter the directory (tenant) ID, the application (client) ID and the secret. Galley builds the issuer from the directory ID, so only your own directory is accepted.
+
+### Google Workspace
+
+1. In the [Google Cloud console](https://developers.google.com/identity/openid-connect/openid-connect), use a project that belongs to your organization and set the audience of its consent screen to **Internal**.
+2. Create an OAuth client ID of the type **Web application**. Add the redirect URI above.
+3. In Galley, open **Sign-in**, choose **Add service**, then **Google**. Enter the client ID and the secret.
+
+Add every domain of your Workspace that people sign in from, including its primary domain. Google answers for every Google account in the world, so Galley checks at each sign-in that the signed token names one of your domains as the account's organization (`hd`) and that the address is verified. A personal Google account is refused, even one with a company address.
+
+Google sends no groups. New people get the default role, and Galley leaves the role of existing people alone.
 
 ### Okta
 
 1. Create an [OIDC web application](https://help.okta.com/oie/en-us/content/topics/apps/apps_app_integration_wizard_oidc.htm) with the authorization code grant. Add the redirect URI above.
 2. On the **Sign On** tab, [add a groups claim](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/main/) named `groups`, with a filter that covers only the groups Galley needs.
-3. In Galley, the issuer is your Okta address, such as `https://company.okta.com`.
+3. In Galley, choose **Add service**, then **Another service**. The issuer is your Okta address, such as `https://company.okta.com`.
 
 ### Then, in Galley
 
-1. Save the issuer, client ID, client secret and your email domains. Then select **Switch on**.
-2. Select **Test the address**. It checks that the service answers. It cannot check the secret.
+1. Save your email domains, then select **Switch on** beside the service. You can have several on at once.
+2. Select **Test**. It checks that the service answers. It cannot check the secret.
 3. Sign in once with single sign-on, in a private window.
-4. If you want, select **Require work accounts**. Galley refuses this until a sign-in has worked, and asks for proof again if the issuer or client ID changes.
+4. If you want, select **Require work accounts**. Galley refuses this until a sign-in has worked, and asks for proof again if the issuer or client ID changes. While it is required, the last service that has worked can't be switched off, changed or removed.
 
-While it is required, only super admins can sign in with a password. That is the way back in if the directory has a problem, so keep one super admin with a strong password. People already signed in stay signed in for up to 12 hours.
+While it is required, only super admins can sign in with a password. That is the way back in if the directory has a problem, so keep one super admin with a strong password. If that is lost too, run `pnpm password:link name@company.com` on the server. It prints a link that sets a new one. People already signed in stay signed in for up to 12 hours.
 
 ## Set up directory sync
 
@@ -109,6 +119,7 @@ A failed sign-in returns to `/login?sso_error=<code>`. The server log has more d
 | `email_missing` | The service sent no email address |
 | `email_unverified` | The service says the address is not verified |
 | `domain_not_allowed` | The address is not in your list of domains |
+| `not_company_account` | A Google account that does not belong to one of your domains |
 | `no_account` | No account, and creating them automatically is off |
 | `account_disabled` | The account is switched off |
 | `account_conflict` | The address is linked to another work account or used elsewhere |

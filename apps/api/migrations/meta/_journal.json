@@ -50,6 +50,13 @@
       "when": 1798467754642,
       "tag": "0006_signatures",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798553006095,
+      "tag": "0007_sign_in_services",
+      "breakpoints": true
     }
   ]
 }
