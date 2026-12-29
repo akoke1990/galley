@@ -1,0 +1,61 @@
+# Fix a problem
+
+Find the message you saw, and what to do next.
+
+## I can't sign in
+
+| What you see | What to do |
+|---|---|
+| "That email and password do not match." | Check both. If you've forgotten your password, see below |
+| "Your company uses single sign-on. Sign in with your work account instead." | Enter your email and choose **Continue with your work account** |
+| "This account is disabled." | Ask a super admin to restore your access |
+| "Your session ended. Sign in again." | Sign in again. Your saved work is still there |
+
+**Forgotten your password?** Galley can't reset or change passwords yet. If your company uses work accounts, sign in that way instead. Otherwise a super admin has to add you again with a different email address.
+
+## My change wasn't saved
+
+| What you see | What to do |
+|---|---|
+| "Not saved: this breaks a brand rule" | Pick one of the allowed choices shown. If the rule seems wrong, tell your brand admin |
+| "An admin locked this." | It's meant to stay the same everywhere. Ask your brand admin if it's out of date |
+| "Deployed emails cannot be edited. Copy it and edit the copy." | Open **Details** and select **Make a copy** |
+| Someone else changed it while you were working | Choose **Load their version**, then make your change again |
+
+## I can't ask for review
+
+| What you see | What to do |
+|---|---|
+| "Fix the blocking quality issues before you request review." | Open **Checks**. Select each problem to go to it |
+| A section has a newer version that's required | Open **Build** and update that section |
+
+## I can't release it
+
+**Release** lists what's missing.
+
+| What's missing | What to do |
+|---|---|
+| **No blocking issues** | Run the checks and fix what they find |
+| **Approved by every stage** | See who it's waiting on under **Review**, and ask them |
+| **Approval covers this exact version** | Someone edited it after approval, or the brand rules changed how it looks. Request review again |
+
+## The AI didn't do what I asked
+
+| What you see | What to do |
+|---|---|
+| A suggestion is "not allowed by a rule" | It would have broken your brand rules. Ask in a different way |
+| "These suggestions have expired. Ask for new ones." | Ask again |
+| Suggestions are very basic | You may be using the sample writer. A super admin can connect a real model |
+
+## Signatures aren't reaching people
+
+| What you see | What to do |
+|---|---|
+| Someone is under **No mail system** | In **People**, choose Google or Microsoft 365 for them |
+| Someone has no signature | Add a rule on **Assignment** that covers them |
+| "Another rollout is still running. Wait until it has finished." | Wait a few minutes, then try again |
+| Nothing appears in Outlook | Ask IT whether the add-in is assigned to that person. A new assignment can take a while to arrive |
+
+## Still stuck?
+
+Ask your brand admin about rules, and a super admin about access or connections. Tell them the campaign name, what you were doing, and the exact message.

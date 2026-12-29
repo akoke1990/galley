@@ -53,4 +53,12 @@
   .paper { background: #fff; border-radius: 6px; box-shadow: var(--shadow-lift); }
   .rich { outline: none; } .rich h1 { font-size: 1.35rem; font-weight: 600; } .rich h2 { font-size: 1.15rem; } .rich h3 { font-size: 1rem; font-weight: 600; } .rich ul { list-style: disc; padding-left: 1.3rem; } .rich ol { list-style: decimal; padding-left: 1.3rem; } .rich a { text-decoration: underline; color: var(--color-act); } .rich > * + * { margin-top: 0.5rem; }
 }
+/* Help pages, drawn from the Markdown in docs/guide. */
+@layer components {
+  .guide { font-size: 1rem; line-height: 1.65; } .guide > * + * { margin-top: 1rem; } .guide h2 { font-family: var(--font-title); font-size: 1.5rem; font-weight: 450; line-height: 1.25; letter-spacing: -0.015em; } .guide > * + h2 { margin-top: 2.75rem; } .guide h3 { font-size: 1.0625rem; font-weight: 650; } .guide > * + h3 { margin-top: 1.75rem; }
+  .guide ul, .guide ol { padding-left: 1.4rem; } .guide ul { list-style: disc; } .guide ol { list-style: decimal; } .guide li + li { margin-top: 0.4rem; } .guide li::marker { color: var(--color-soft); } .guide strong { font-weight: 650; }
+  .guide a { color: var(--color-act-dark); text-decoration: underline; text-underline-offset: 3px; } .guide code { font-family: var(--font-mono); font-size: 0.875em; background: var(--color-desk); border-radius: 5px; padding: 0.1em 0.4em; }
+  .guide img { width: 100%; height: auto; border-radius: var(--radius-sheet); box-shadow: var(--shadow-lift); } .guide blockquote { background: var(--color-wait-wash); border-radius: var(--radius-ctl); padding: 0.85rem 1.1rem; }
+  .guide .wide { overflow-x: auto; background: var(--color-sheet); border-radius: var(--radius-sheet); box-shadow: var(--shadow-sheet); } .guide table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; line-height: 1.5; } .guide th { text-align: left; font-size: 0.8125rem; font-weight: 600; color: var(--color-soft); } .guide th, .guide td { padding: 0.7rem 1.1rem; vertical-align: top; } .guide tbody tr { border-top: 1px solid var(--color-line); }
+}
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

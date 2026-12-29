@@ -144,6 +144,7 @@ This repository runs on one computer. For a shared deployment, also set up HTTPS
 
 ## Read more
 
+- **[Using Galley](docs/guide/README.md)**: guides for marketers, reviewers and admins. The app shows the same pages under **Help**.
 - [docs/CONNECTIONS.md](docs/CONNECTIONS.md): tool servers (MCP), Mailgun and WordPress, and what has been tested
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layout, data model, rule engine, compiler, MCP sign-in
 - [docs/AI.md](docs/AI.md): what AI may suggest, how a person accepts it, limits, and what a provider receives

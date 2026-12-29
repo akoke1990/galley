@@ -1,5 +1,6 @@
 /** One drawn set, 16 px grid, 1.5 px line. Always decorative: the control beside or around it carries the name. */
 const P = {
+  help: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.3 6.4a1.75 1.75 0 1 1 2.6 1.5c-.6.35-.9.7-.9 1.35M8 11.4h.01',
   campaigns: 'M3 2.5h7l3 3v8H3zM10 2.5v3h3M5.5 8h5M5.5 10.5h5', reviews: 'M2.5 12.5c2-5 3-8 4.2-8 1.8 0-1 7 .8 7 1.3 0 1.5-3 2.7-3 1 0 .3 2.5 3.3 2.5M2.5 14.5h11', renders: 'M1.5 3h9v6.5h-9zM4 12h4M11 6h3.5v7.5H11z', images: 'M2 3h12v10H2zM2 11l3.5-3.5 3 3 2-2L14 12M10.5 6h.01',
   brand: 'M3 2.5h8.5a1 1 0 0 1 1 1v10H4a1 1 0 0 1-1-1zM3 11.5h9.5M6 5.5h3.5', modules: 'M2.5 2.5h11v3.5h-11zM2.5 8.5H7v5H2.5zM9.5 8.5h4v5h-4z', segments: 'M6 7a2.25 2.25 0 1 0 0-4.5A2.25 2.25 0 0 0 6 7zM1.8 13.5c.2-2.6 1.7-4 4.2-4s4 1.4 4.2 4M10.5 2.8a2.2 2.2 0 0 1 0 4M11.8 9.8c1.5.5 2.3 1.7 2.4 3.7', libraries: 'M2.5 3v10.5M5.5 3v10.5M8.5 3v10.5M10.8 3.5l3 9.7', people: 'M8 7.5A2.5 2.5 0 1 0 8 2.5a2.5 2.5 0 0 0 0 5zM3 13.5c.3-2.8 2-4.2 5-4.2s4.7 1.4 5 4.2', connections: 'M6 5V2M10 5V2M4 5h8v3a4 4 0 0 1-8 0zM8 12v2.5', audit: 'M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h2.5',
   signatures: 'M1.5 3.5h13v9h-13zM5.4 7.6a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zM3.4 10.6c.2-1.2.9-1.8 2-1.8s1.8.6 2 1.8M9.5 6.3h3M9.5 9h3', mail: 'M1.5 3.5h13v9h-13zM1.8 4l6.2 5 6.2-5',

@@ -25,6 +25,7 @@
     "@fontsource-variable/spline-sans-mono": "^6.0.0",
     "@galley/ast": "workspace:*",
     "@galley/governance": "workspace:*",
+    "marked": "^18.4.4",
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
