@@ -25,6 +25,8 @@ CREATE UNIQUE INDEX "sso_providers_issuer" ON "sso_providers" USING btree ("tena
 -- Carries the one service a company could have before into the new table. The secret stays encrypted as it is, and links to people are kept by issuer.
 INSERT INTO "sso_providers" ("tenant_id", "issuer", "client_id", "client_secret", "enabled", "groups_claim", "proven_at", "updated_at")
 SELECT "tenant_id", "issuer", "client_id", "client_secret", "enabled", "groups_claim", "proven_at", "updated_at" FROM "sso_configs" WHERE "issuer" IS NOT NULL AND "client_id" IS NOT NULL AND "client_secret" IS NOT NULL;--> statement-breakpoint
+-- "Required" used to count only while the service was on. It now stands alone, so it must not outlive a service that was off or incomplete.
+UPDATE "sso_configs" SET "required" = false WHERE NOT "enabled" OR "issuer" IS NULL OR "client_id" IS NULL OR "client_secret" IS NULL;--> statement-breakpoint
 ALTER TABLE "sso_configs" DROP COLUMN "issuer";--> statement-breakpoint
 ALTER TABLE "sso_configs" DROP COLUMN "client_id";--> statement-breakpoint
 ALTER TABLE "sso_configs" DROP COLUMN "client_secret";--> statement-breakpoint

@@ -9,7 +9,7 @@ Find the message you saw, and what to do next.
 | "That email and password do not match." | Check both. If you've forgotten your password, see below |
 | "Your company uses single sign-on. Sign in with your work account instead." | Enter your email and choose the button for your work account |
 | "This link has expired or was already used. Ask your admin for a new one." | Password links work once, for 24 hours. Ask for another |
-| It says that's not a company Google account | You picked a personal account. Choose the one your company gave you |
+| It says that's not a company Google account | You picked a personal account. Choose the one your company gave you. If you did, your admin needs to add your Google Workspace's primary domain under **Sign-in** |
 | "This account is disabled." | Ask a super admin to restore your access |
 | "Your session ended. Sign in again." | Sign in again. Your saved work is still there |
 
