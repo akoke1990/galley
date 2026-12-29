@@ -21,7 +21,7 @@ test('work accounts can be required, and a super admin still has a way in', asyn
 });
 test('saving one part of the sign-in settings keeps unsaved work in another', async ({ as }) => {
   const a = await as('admin'); await a.goto('/admin/sign-in'); await a.getByRole('button', { name: 'Add group' }).click(); const last = a.getByLabel('Group name or ID').last(); await last.fill('Interns');
-  const domains = a.getByLabel('Domains'); await domains.fill('acme.example, acme.test'); await a.getByRole('button', { name: 'Save domains' }).click(); await expect(a.getByText('Domains saved.')).toBeVisible(); await expect(last).toHaveValue('Interns');
+  const domains = a.getByRole('textbox', { name: 'Domains' }); await domains.fill('acme.example, acme.test'); await a.getByRole('button', { name: 'Save domains' }).click(); await expect(a.getByText('Domains saved.')).toBeVisible(); await expect(last).toHaveValue('Interns');
   await domains.fill('acme.example'); await a.getByRole('button', { name: 'Save domains' }).click(); await expect(domains).toHaveValue('acme.example'); await expect(last).toHaveValue('Interns');
 });
 test('a sign-in that fails says why', async ({ page }) => { await page.goto('/login?sso_error=no_account'); await expect(page.getByRole('alert').filter({ hasText: 'You do not have a Galley account yet' })).toBeVisible(); await clean(page); });
