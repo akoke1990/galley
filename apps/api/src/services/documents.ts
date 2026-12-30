@@ -1,14 +1,17 @@
 import { and, desc, eq, getTableColumns, ilike, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { canonicalJson, contentHash, elementsOf, findModule, instantiate, type Doc, type ElementPatch } from '@galley/ast';
-import { GalleyError, Op, applyOps, assertLibrary, authorize, locked, runQa, type Actor, type Declined, type QaReport } from '@galley/governance';
+import { canonicalJson, contentHash, elementsOf, findModule, instantiate, type Doc, type ElementPatch, type ModuleDef } from '@galley/ast';
+import { GalleyError, Op, applyOps, assertLibrary, authorize, locked, migrateModuleInstance, runQa, type Actor, type Declined, type QaReport } from '@galley/governance';
 import { compileVariants, type RenderOptions } from '@galley/compiler';
 import type { Deps } from '../deps.js';
 import { t, type Db, type Tx } from '../db/index.js';
 import { audit } from './audit.js';
 import { chosenOps, matchProposals, openProposal, type AiLabel } from './proposals.js';
 import { loadLibrary, visibleSegmentSets, type LibraryContext } from './library.js';
+import { matchOriginal, outdated, untranslated, versionsToMeet, type Lift } from './translation.js';
 
+/** What the audit log keeps of a refusal. */
+const logged = (all: Declined[]) => all.map(({ code, rule, path, message, attempted }) => ({ code, rule, path, message, attempted: attempted ?? null }));
 /** What clients may send. Segment Sets are named by id so a caller can never supply its own audience rules. */
 const applySet = Op.options.find((o) => o.shape.op.value === 'apply_segment_set');
 export const ClientOp = z.discriminatedUnion('op', [...Op.options.filter((o) => o !== applySet), (applySet as z.ZodObject).omit({ set: true }).extend({ segmentSetId: z.string() })] as never) as unknown as z.ZodType<ClientOp>;
@@ -35,7 +38,8 @@ const peopleOnly = (actor: Actor) => { if (actor.via === 'agent') throw new Gall
 /** Fills image facts from the asset record, so size and weight can't be misreported by a client. */
 async function resolveImages(tx: Db | Tx, actor: Actor, ops: Op[]): Promise<Op[]> {
   const patches: ElementPatch[] = ops.flatMap((o) => (o.op === 'update_element' ? [o.patch] : o.op === 'update_segment' ? o.segment.elements.map((e) => e.patch) : o.op === 'apply_segment_set' ? o.segments.flatMap((s) => s.elements.map((e) => e.patch)) : []));
-  const srcs = [...new Set(patches.flatMap((p) => [p.src, ...(p.slides?.map((s) => s.src) ?? [])]).filter((s): s is string => !!s?.startsWith('asset:')))].map((s) => s.slice(6));
+  const others = ops.flatMap((o) => (o.op === 'update_module_style' ? [o.backgroundImage] : o.op === 'update_settings' || o.op === 'set_settings' ? [o.gmailAnnotation?.logoUrl] : []));
+  const srcs = [...new Set([...patches.flatMap((p) => [p.src, ...(p.slides?.map((s) => s.src) ?? [])]), ...others].filter((s): s is string => !!s?.startsWith('asset:')))].map((s) => s.slice(6));
   if (!srcs.length) return ops;
   const found = new Map((await tx.select().from(t.assets).where(and(eq(t.assets.tenantId, actor.tenantId), inArray(t.assets.id, srcs)))).map((a) => [a.id, a]));
   for (const s of srcs) if (!found.has(s)) throw new GalleyError('NOT_FOUND', `Image ${s} is not in your asset library.`);
@@ -64,7 +68,7 @@ export class DocumentService {
       const all = [...declined, ...r.declined];
       const email = r.applied.length ? await this.save(tx, actor, row, r.doc, `${p ? 'AI suggestion: ' : ''}${r.applied.join('; ')}`.slice(0, 300)) : row;
       if (r.applied.length) await audit(tx, actor, 'email.edited', { type: 'email', id }, { saveVersion: email.saveVersion, applied: r.applied, contentHash: email.contentHash, ...(input.reason ? { reason: input.reason } : {}), ...ai });
-      if (all.length) await audit(tx, actor, 'guardrail.declined', { type: 'email', id }, { declined: all.map(({ code, rule, path, message, attempted }) => ({ code, rule, path, message, attempted: attempted ?? null })), ...ai });
+      if (all.length) await audit(tx, actor, 'guardrail.declined', { type: 'email', id }, { declined: logged(all), ...ai });
       return { email, applied: r.applied, declined: all };
     });
     if (!out.applied.length && out.declined.length) {
@@ -108,7 +112,7 @@ export class DocumentService {
     return this.d.db.transaction((tx) => this.createIn(tx, actor, input));
   }
   async createIn(tx: Tx, actor: Actor, input: Parameters<DocumentService['create']>[1]): Promise<EmailRow> {
-    if ([input.templateId, input.copyOf, input.moduleKeys].filter(Boolean).length !== 1) throw new GalleyError('VALIDATION', 'Start from exactly one of a template, an existing email, or a list of modules.');
+    if ([input.templateId, input.copyOf, input.moduleKeys].filter(Boolean).length !== 1) throw new GalleyError('VALIDATION', 'Start from exactly one of a template, an existing email or a list of modules.');
     let doc: Doc, libraryId = input.libraryId;
     if (input.templateId) {
       const [tpl] = await tx.select().from(t.templates).where(and(eq(t.templates.id, input.templateId), eq(t.templates.tenantId, actor.tenantId)));
@@ -135,7 +139,9 @@ export class DocumentService {
     if (!ctx.library.languages.includes(lang)) throw new GalleyError('VALIDATION', `${lang} is not a language this library supports.`, { languages: ctx.library.languages });
     const badTag = input.tags?.find((x) => !ctx.library.tags.includes(x));
     if (badTag) throw new GalleyError('VALIDATION', `Tag "${badTag}" is not set up in this library.`, { tags: ctx.library.tags });
-    doc = structuredClone({ ...doc, lang });
+    // A hand-written text version is in one language. In another, Galley writes it from the translated copy.
+    const { plainTextOverride: _text, ...settings } = doc.settings;
+    doc = structuredClone({ ...doc, lang, ...(lang === doc.lang ? {} : { settings }) });
     if (input.templateId || input.moduleKeys) doc.settings.title = input.name.slice(0, ctx.library.settings.title.maxChars);
     // Tracking follows the target library. Modules it does not carry are flagged by QA as removed and block release.
     doc.tracking = { ...Object.fromEntries(ctx.library.tracking.params.filter((p) => p.level === 'campaign' && p.default).map((p) => [p.key, p.default!])), ...Object.fromEntries(Object.entries(doc.tracking).filter(([k]) => ctx.library.tracking.params.some((p) => p.key === k))) };
@@ -243,7 +249,7 @@ export class DocumentService {
       return out;
     });
   }
-  /** What changed in the source since this translation last matched it, plus copy that is still untranslated. */
+  /** What changed in the source since this translation last matched it, the copy that is still untranslated, and translated copy whose source now says something else. */
   async drift(actor: Actor, id: string) {
     const { row } = await this.read(actor, id);
     if (!row.sourceId || !row.sourceDoc) return null;
@@ -258,23 +264,25 @@ export class DocumentService {
     }
     for (const b of base.modules) if (!findModule(src.doc, b.id)) changes.push({ moduleId: b.id, name: b.name, kind: 'removed' });
     if (canonicalJson(base.settings) !== canonicalJson(src.doc.settings)) changes.push({ moduleId: 0, name: 'Subject and settings', kind: 'changed' });
-    const untranslated = row.doc.modules.flatMap((m) => { const s = findModule(base, m.id); return s ? elementsOf(m).filter((e) => (e.type === 'text' || e.type === 'button') && !e.guardrails.locked && elementsOf(s).some((x) => x.id === e.id && strip(x) === strip(e))).map((e) => ({ moduleId: m.id, elementId: e.id, name: `${m.name} / ${e.name ?? e.type}` })) : []; });
-    return { sourceId: src.id, sourceName: src.name, sourceVersion: src.saveVersion, inSync: changes.length === 0, changes, untranslated };
+    return { sourceId: src.id, sourceName: src.name, sourceLang: src.lang, sourceVersion: src.saveVersion, inSync: changes.length === 0, changes, untranslated: untranslated(row.doc, base), outdated: outdated(row.doc, base, src.doc) };
   }
-  /** Takes structure from the source and keeps finished translations. Changed copy is left for the translator. */
-  async syncSource(actor: Actor, id: string, saveVersion: number): Promise<EmailRow> {
+  /** Takes structure from the source and keeps finished translations. What nobody translated yet follows the source. */
+  async syncSource(actor: Actor, id: string, saveVersion: number): Promise<{ email: EmailRow; declined: Declined[] }> {
     authorize(actor, 'email.edit', 'emails:write');
     return this.d.db.transaction(async (tx) => {
       const row = await loadEmail(tx, actor, id, true);
       if (!row.sourceId) throw new GalleyError('VALIDATION', 'This email is not a linked translation.');
       if (row.status === 'deployed') throw new GalleyError('INVALID_STATE', 'Deployed emails cannot be edited.');
       if (saveVersion !== row.saveVersion) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again first.', { current: row.saveVersion });
-      const src = await loadEmail(tx, actor, row.sourceId);
-      const doc: Doc = { ...row.doc, modules: src.doc.modules.map((m) => { const mine = findModule(row.doc, m.id); return mine && mine.key === m.key && mine.version === m.version ? mine : structuredClone(m); }) };
+      const src = await loadEmail(tx, actor, row.sourceId), was = row.sourceDoc ?? src.doc, ctx = { ...(await loadLibrary(tx, actor, row.libraryId)), channel: row.doc.channel }, defs = new Map<string, ModuleDef>();
+      for (const { key, version } of versionsToMeet(row.doc, was, src.doc)) { const [hit] = await tx.select({ def: t.modules.def }).from(t.modules).where(and(eq(t.modules.tenantId, actor.tenantId), eq(t.modules.key, key), eq(t.modules.version, version), eq(t.modules.status, 'published'))); if (hit) defs.set(`${key}@${version}`, hit.def); }
+      const lift: Lift = (m, version) => { const def = defs.get(`${m.key}@${version}`); if (!def) throw new GalleyError('NOT_FOUND', `Version ${version} of ${m.name} is missing, so this translation cannot be matched.`); return migrateModuleInstance(m, def, ctx); };
+      const { doc, declined } = matchOriginal(row.doc, was, src.doc, lift);
       const email = await this.save(tx, actor, row, doc, 'Synced structure from source');
       await tx.update(t.emails).set({ sourceDoc: src.doc }).where(eq(t.emails.id, id));
       await audit(tx, actor, 'email.source_synced', { type: 'email', id }, { sourceId: src.id, sourceVersion: src.saveVersion });
-      return email;
+      if (declined.length) await audit(tx, actor, 'guardrail.declined', { type: 'email', id }, { declined: logged(declined) });
+      return { email, declined };
     });
   }
 }

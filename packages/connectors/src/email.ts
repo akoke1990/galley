@@ -1,5 +1,5 @@
 import type { Companion, Package } from '@galley/compiler';
-import { Client, bearer, imsToken, seg, withToken, type Req, type Res } from './http.js';
+import { Client, bearer, imsToken, seg, tally, withToken, type Req, type Res } from './http.js';
 import type { ConnectionConfig, EmailConnector, MissingDependency } from './types.js';
 
 const none = async () => ({ missing: [] as MissingDependency[] });
@@ -57,6 +57,14 @@ export function braze(cfg: ConnectionConfig): EmailConnector {
       const c = new Client(cfg), r = await call(c, { method: 'GET', path: `/templates/email/info?email_template_id=${seg(id)}` });
       return { name: r.template_name, html: r.body, subject: r.subject };
     },
+    /** Takes a campaign ID, or `campaign:variation` for one version of a campaign. Braze counts a person once in seven days. */
+    pullMetrics: (ids) => Promise.all(ids.map(async (id) => {
+      const c = new Client(cfg), [campaign = '', variation] = id.split(':');
+      const r = await call(c, { method: 'GET', path: `/campaigns/data_series?campaign_id=${seg(campaign)}&length=100` });
+      const rows = ((r?.data ?? []) as { messages?: { email?: Record<string, unknown>[] } }[]).flatMap((day) => day.messages?.email ?? []).filter((m) => !variation || m.variation_api_id === variation);
+      if (!rows.length) throw c.error(404, 'NO_RESULTS', `Braze has no email results for “${id}”.`);
+      return tally(c, 'Braze', rows, { sent: 'sent', opens: 'unique_opens', clicks: 'unique_clicks', unsubscribes: 'unsubscribes', bounces: 'bounces' });
+    })),
   };
 }
 

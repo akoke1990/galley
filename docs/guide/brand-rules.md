@@ -61,3 +61,5 @@ A library is one team or region. Open **Libraries** and choose one to set:
 ## See who did what
 
 **Audit log** records every edit, refusal, approval and release. Choose **Verify log** to confirm no entry has been changed or removed, or export it for an auditor.
+
+Whoever runs your server could, with enough effort, rewrite the whole log so that it still looks complete. To rule that out, choose **Signed receipt**, download it and keep it somewhere outside Galley. Later, **Check a receipt** shows whether the log still says everything it said that day.

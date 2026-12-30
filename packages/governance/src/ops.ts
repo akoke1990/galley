@@ -1,15 +1,32 @@
 import { z } from 'zod';
-import { ElementPatch, MAX_VARIANTS, SegmentSet, When, findElement, findModule, instantiate, mapElements, mergePatch, nextModuleId, type Doc, type DynamicModule, type ModuleInstance } from '@galley/ast';
+import { ElementPatch, EventBadge, GmailAnnotation, MAX_VARIANTS, ModuleInstance, SegmentSet, SignatureInternalRules, SignatureMeta, When, elementsOf, findElement, findModule, instantiate, mapElements, mergePatch, nextModuleId, type Doc, type DynamicModule } from '@galley/ast';
 import { GalleyError, type Declined } from './errors.js';
-import { checkTracking, locked, vetPatch, type PolicyContext } from './policy.js';
+import { planUpgrade } from './migrate.js';
+import { auditElement, checkEventBadges, checkGmailAnnotation, checkTextVersion, checkTracking, locked, vetPatch, vetStyle, type PolicyContext } from './policy.js';
 import { prohibitedTerms } from './voice.js';
 
 /** The complete vocabulary for changing a document. Every client speaks this. */
 const segmentCopy = z.object({ segment: z.string().describe('Segment id or name'), hidden: z.boolean().optional(), elements: z.array(z.object({ id: z.number().int(), patch: ElementPatch })).default([]) });
+const settingsShape = {
+  title: z.string().optional(),
+  subject: z.string().optional(),
+  preheader: z.string().optional(),
+  plainTextOverride: z.string().max(100_000).nullable().optional(),
+  gmailAnnotation: GmailAnnotation.nullable().optional(),
+};
 export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('update_element'), moduleId: z.number().int(), elementId: z.number().int(), patch: ElementPatch }),
-  z.object({ op: z.literal('update_module_style'), moduleId: z.number().int(), background: z.string() }),
-  z.object({ op: z.literal('update_settings'), title: z.string().optional(), subject: z.string().optional(), preheader: z.string().optional() }),
+  z.object({
+    op: z.literal('update_module_style'),
+    moduleId: z.number().int(),
+    background: z.string().optional(),
+    backgroundImage: z.string().nullable().optional(),
+    backgroundSize: z.enum(['cover', 'contain']).nullable().optional(),
+    borderColor: z.string().nullable().optional(),
+    borderRadius: z.number().min(0).max(40).nullable().optional(),
+  }),
+  z.object({ op: z.literal('update_settings'), ...settingsShape }),
+  z.object({ op: z.literal('set_settings'), ...settingsShape }),
   z.object({ op: z.literal('add_module'), key: z.string(), beforeModuleId: z.number().int().optional(), moduleId: z.number().int().positive().optional().describe('An unused id for the new module. Leave out to get the next one') }),
   z.object({ op: z.literal('move_module'), moduleId: z.number().int(), beforeModuleId: z.number().int().optional().describe('Leave out to move it to the end') }),
   z.object({ op: z.literal('duplicate_module'), moduleId: z.number().int() }),
@@ -22,6 +39,15 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('update_segment'), dynamicId: z.string(), segment: segmentCopy }),
   z.object({ op: z.literal('remove_segment_set'), moduleId: z.number().int() }),
   z.object({ op: z.literal('set_when'), moduleId: z.number().int(), when: When.nullable().describe('Signatures only: the office countries and dates this part is for. null shows it to everyone, always') }),
+  z.object({
+    op: z.literal('set_signature_meta'),
+    signatureMeta: SignatureMeta.nullable().optional(),
+    compactModules: z.array(ModuleInstance).nullable().optional(),
+    replyLegal: z.boolean().nullable().optional(),
+    internalRules: SignatureInternalRules.nullable().optional(),
+    bannerCampaignKey: z.string().nullable().optional(),
+    eventBadges: z.array(EventBadge).max(20).nullable().optional(),
+  }),
 ]);
 export type Op = z.infer<typeof Op>;
 export interface ApplyResult { doc: Doc; applied: string[]; declined: Declined[] }
@@ -77,12 +103,12 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
       return done(put(doc, mapElements(m, (e) => (e.id === el.id ? mergePatch(e, r.patch) : e))), `${m.name} / ${el.name ?? el.type}: ${keys.join(', ')}`, r.declined);
     }
     case 'update_module_style': {
-      const m = need(doc, op.moduleId), allowed = m.backgrounds;
-      if (!allowed?.length) return decline(locked(`modules.${m.id}.style.background`, `The background of ${m.name} is locked.`));
-      if (!allowed.some((c) => c.toLowerCase() === op.background.toLowerCase())) return decline({ code: 'GUARDRAIL_VIOLATION', rule: 'off-palette', path: `modules.${m.id}.style.background`, message: `${op.background} is outside the approved palette for ${m.name}.`, attempted: op.background, allowed });
-      return done(put(doc, { ...m, style: { ...m.style, background: op.background } }), `${m.name}: background`);
+      const m = need(doc, op.moduleId), { ok, declined: dec } = vetStyle(m, op, ctx), what = Object.keys(ok);
+      const style = Object.fromEntries(Object.entries({ ...m.style, ...ok }).filter(([, v]) => v !== null && v !== ''));
+      return what.length ? done(put(doc, { ...m, style }), `${m.name}: ${what.join(', ')}`, dec) : decline(...dec);
     }
-    case 'update_settings': {
+    case 'update_settings':
+    case 'set_settings': {
       const next = { ...doc.settings }, what: string[] = [], dec: Declined[] = [];
       const fields = (['title', 'subject', 'preheader'] as const).filter((k) => op[k] !== undefined);
       const off = fields.filter((k) => !ctx.library.settings[k].enabled);
@@ -92,6 +118,16 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
         if (v.length > max) d.push({ code: 'GUARDRAIL_VIOLATION', rule: 'max-chars', path, message: `${v.length} characters; the limit is ${max}.`, attempted: v.length, allowed: max });
         if (d.length) dec.push(...d); else { next[k] = v; what.push(k); }
       }
+      const extra = <K extends 'plainTextOverride' | 'gmailAnnotation'>(k: K, v: (typeof next)[K] | null, check: () => Declined[]) => {
+        if (v && doc.channel !== 'email') throw bad('Only emails have a text version and a Gmail annotation.');
+        // A library can lower the disclaimer and unsubscribe rules. Those then show up in checks and don't stop a save.
+        const d = v ? check().filter((x) => (ctx.library.qa[x.rule] ?? 'block') === 'block') : [];
+        if (d.length) { dec.push(...d); return; }
+        if (v) next[k] = v; else delete next[k];
+        what.push(k);
+      };
+      if (op.plainTextOverride !== undefined) extra('plainTextOverride', op.plainTextOverride, () => checkTextVersion(op.plainTextOverride!, doc.modules, ctx));
+      if (op.gmailAnnotation !== undefined) extra('gmailAnnotation', op.gmailAnnotation, () => checkGmailAnnotation(op.gmailAnnotation!, ctx));
       return done(what.length ? { ...doc, settings: next } : doc, what, dec);
     }
     case 'add_module': {
@@ -125,21 +161,8 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
       return done({ ...doc, modules: doc.modules.filter((x) => x.id !== m.id) }, `removed ${m.name}`);
     }
     case 'update_module_version': {
-      const m = need(doc, op.moduleId), def = ctx.modules.find((x) => x.key === m.key);
-      if (!def) throw bad(`${m.name} was removed from the library. Replace it with another module.`);
-      const fresh = instantiate(def, m.id), dec: Declined[] = [];
-      // Carry copy forward only where the new version's rules still allow it.
-      const merged = mapElements(fresh, (e) => {
-        const old = findElement(m, e.id);
-        if (!old || old.type !== e.type || e.guardrails.locked) return e;
-        const src = old as unknown as Record<string, unknown>, patch: Record<string, unknown> = {};
-        for (const k of ['content', 'label', 'url', 'src', 'alt', 'width', 'height', 'caption', 'headers', 'rows', 'items', 'slides', 'tracking'] as const) if (src[k] !== undefined) patch[k] = src[k];
-        if (old.type === 'custom') patch.variables = Object.fromEntries(old.variables.map((v) => [v.key, v.value]));
-        const r = vetPatch(e, patch as ElementPatch, `modules.${m.id}.elements.${e.id}`, ctx);
-        dec.push(...r.declined);
-        return mergePatch(e, r.patch);
-      });
-      return done(put(doc, { ...merged, ...(m.dynamic ? { dynamic: m.dynamic } : {}), ...(m.variation ? { variation: m.variation } : {}), ...(m.when ? { when: m.when } : {}) }), `updated ${m.name} to v${def.version}`, dec);
+      const { upgraded, declined: dec, diff } = planUpgrade(doc, op.moduleId, ctx);
+      return done(put(doc, upgraded), `updated ${upgraded.name} to v${diff.toVersion}`, dec);
     }
     case 'reorder': {
       const ids = doc.modules.map((m) => m.id);
@@ -207,7 +230,94 @@ function applyOne(doc: Doc, op: Op, ctx: PolicyContext): ApplyResult {
       if (w.from && w.to && w.from > w.to) throw bad('The end date is before the start date.');
       return done(put(doc, { ...m, when: w }), `${m.name}: who and when`);
     }
+    case 'set_signature_meta': {
+      if (doc.channel !== 'signature') throw bad('Signature metadata applies to signatures only.');
+      if (op.signatureMeta === null) {
+        const { signatureMeta: _old, ...rest } = doc;
+        return done(rest, 'cleared signature metadata');
+      }
+      const next: SignatureMeta = structuredClone(doc.signatureMeta ?? {});
+      const what: string[] = [], dec: Declined[] = [];
+      const compactInput = op.compactModules !== undefined ? op.compactModules : op.signatureMeta?.compactModules;
+      const rulesInput = op.internalRules !== undefined ? op.internalRules : op.signatureMeta?.internalRules;
+      const bannerInput = op.bannerCampaignKey !== undefined ? op.bannerCampaignKey : op.signatureMeta?.bannerCampaignKey;
+      const badgesInput = op.eventBadges !== undefined ? op.eventBadges : op.signatureMeta?.eventBadges;
+
+      if (op.compactModules === null) {
+        delete next.compactModules;
+        what.push('signatureMeta.compactModules');
+      } else if (compactInput !== undefined && compactInput !== null) {
+        const layout = compactInput.map(replyPart), found = layout.flatMap((m) => auditReplyPart(m, `signatureMeta.compactModules.${m.id}`, ctx));
+        if (found.length) dec.push(...found);
+        else { next.compactModules = layout; what.push('signatureMeta.compactModules'); }
+      }
+
+      const legal = op.replyLegal !== undefined ? op.replyLegal : op.signatureMeta?.replyLegal;
+      if (legal !== undefined) { if (legal) next.replyLegal = true; else delete next.replyLegal; what.push('signatureMeta.replyLegal'); }
+
+      if (op.internalRules === null) {
+        delete next.internalRules;
+        what.push('signatureMeta.internalRules');
+      } else if (rulesInput !== undefined && rulesInput !== null) {
+        const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+        const domains = [...new Set((rulesInput.internalDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean))];
+        if (domains.some((d) => !DOMAIN_RE.test(d))) throw bad('Internal domains must be valid domain names (for example, acme.example).');
+        const anyone = domains.find((d) => PUBLIC_MAIL.has(d)); if (anyone) throw bad(`Anyone can have an address at ${anyone}, so it can’t count as inside your company.`);
+        // Leaving something out depends on knowing who is inside, and whoever approves the design has to see it.
+        if ((rulesInput.hideBanners || rulesInput.hideDisclaimers) && !domains.length) throw bad('Name the domains your company’s own addresses use, such as acme.example.');
+        next.internalRules = { ...rulesInput, internalDomains: domains };
+        what.push('signatureMeta.internalRules');
+      }
+
+      if (op.bannerCampaignKey === null || bannerInput === '') {
+        delete next.bannerCampaignKey;
+        what.push('signatureMeta.bannerCampaignKey');
+      } else if (bannerInput !== undefined && bannerInput !== null) {
+        const d = prohibitedTerms(bannerInput, ctx.brand, 'signatureMeta.bannerCampaignKey');
+        if (d.length) dec.push(...d);
+        else { next.bannerCampaignKey = bannerInput; what.push('signatureMeta.bannerCampaignKey'); }
+      }
+
+      if (op.eventBadges === null) {
+        delete next.eventBadges;
+        what.push('signatureMeta.eventBadges');
+      } else if (badgesInput !== undefined && badgesInput !== null) {
+        const badgeDeclined = checkEventBadges(badgesInput, ctx, 'signatureMeta.eventBadges');
+        if (badgeDeclined.length) dec.push(...badgeDeclined);
+        else { next.eventBadges = structuredClone(badgesInput); what.push('signatureMeta.eventBadges'); }
+      }
+
+      if (!what.length) return { doc, applied: [], declined: dec };
+      if (!Object.keys(next).length) {
+        const { signatureMeta: _old, ...rest } = doc;
+        return done(rest, what, dec);
+      }
+      return done({ ...doc, signatureMeta: next }, what, dec);
+    }
   }
+}
+
+/** Everything the signature renderer can draw. */
+const IN_SIGNATURES: ReadonlySet<string> = new Set(['text', 'image', 'button', 'divider', 'spacer', 'social']);
+/** Mail services open to anyone. */
+const PUBLIC_MAIL: ReadonlySet<string> = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com', 'zoho.com', 'yandex.com', 'qq.com', '163.com']);
+/**
+ * The reply layout arrives whole from whoever is editing, so nothing it says about its own limits counts: guardrails come
+ * from library modules, and this is not one. What is left is held to the Brand Book like any other content.
+ */
+function replyPart(m: ModuleInstance, i: number): ModuleInstance {
+  const { background, borderColor, borderRadius, paddingX, paddingY } = m.style;
+  const style = Object.fromEntries(Object.entries({ background, borderColor, borderRadius, paddingX, paddingY }).filter(([, v]) => v !== undefined));
+  return structuredClone({ id: i + 1, key: m.key, version: m.version, name: m.name, role: 'content', style, rows: m.rows.map((r) => ({ ...r, columns: r.columns.map((c) => ({ ...c, elements: c.elements.map((e) => ({ ...e, guardrails: {} })) })) })), ...(m.when ? { when: m.when } : {}) }) as ModuleInstance;
+}
+export function auditReplyPart(m: ModuleInstance, at: string, ctx: PolicyContext): Declined[] {
+  const palette = ctx.brand.palette.map((c) => c.hex), out: Declined[] = [];
+  for (const k of ['background', 'borderColor'] as const) { const v = m.style[k]; if (v && !palette.some((c) => c.toLowerCase() === v.toLowerCase())) out.push({ code: 'GUARDRAIL_VIOLATION', rule: 'off-palette', path: `${at}.style.${k}`, message: `${v} is outside the approved Brand Book palette.`, attempted: v, allowed: palette }); }
+  for (const el of elementsOf(m)) {
+    if (IN_SIGNATURES.has(el.type)) out.push(...auditElement(el, `${at}.elements.${el.id}`, ctx));
+    else out.push({ code: 'GUARDRAIL_VIOLATION', rule: 'signature-part', path: `${at}.elements.${el.id}`, message: `A signature can’t hold a ${el.type}. Use text, pictures, buttons, lines, spacing or social links.` });
+  }
+  return out;
 }
 
 /** Reasons a document can't be completed because of module lifecycle. */

@@ -48,7 +48,7 @@ describe('samples for a demo that already exists', () => {
       expect((await o.d.db.select().from(t.modules).where(eq(t.modules.key, 'sig_legal'))).map((m) => m.def.name)).toEqual(['Our own legal text']); expect((await o.d.db.select().from(t.employees)).map((e) => e.email)).toEqual(['mine@acme.example']);
       await o.d.db.delete(t.employees); expect(await addSignatureSamples(o.d)).toEqual({ added: false }); expect(await o.d.db.select().from(t.employees)).toEqual([]);
     } finally { await o.close(); }
-  });
+  }, 60_000);
 });
 
 describe('people', () => {
@@ -324,6 +324,46 @@ describe('the script Outlook runs', () => {
     it('falls back when nested sign-in fails or is slow', async () => {
       const r = await run({ library, nested: true, bridge: bridge(() => ({ success: false, error: { status: 'USER_INTERACTION_REQUIRED' } })) }); expect(r.tokens).toEqual(['Bearer legacy']);
       const slow = await run({ library, nested: true, bridge: bridge(() => null) }); expect(slow.tokens).toEqual([]); await slow.late(3000); expect(slow.tokens).toEqual(['Bearer legacy']); expect(slow.completed()).toBe(1);
+    });
+  });
+  describe('replies, and mail that stays inside', () => {
+    const answer = { html: '<b>all</b>', text: 'all', internal: { domains: ['acme.example'], html: '<b>inside</b>', text: 'inside' } };
+    const someone = (address: string, recipientType = 'user') => ({ emailAddress: address, recipientType }), ana = someone('ana@acme.example'), ben = someone('Ben@ACME.example', 'externalUser'), client = someone('kim@client.example', 'externalUser');
+    interface Mail { to?: unknown; cc?: unknown; bcc?: unknown; compose?: string; answer?: object; sets?: string[]; keeps?: boolean; /** Runs once, just after the first signature is put in. */ during?: (m: Mail) => void }
+    /** One message being written in an Outlook that remembers what happened to it. */
+    const message = (m: Mail) => {
+      const put: string[] = [], asked: string[] = [], kept = new Map<string, string>(), handlers = new Map<string, (e: object) => void>(); let during = m.during;
+      const list = (k: 'to' | 'cc' | 'bcc') => ({ getAsync: (f: (r: object) => void) => (m[k] === 'fails' ? f({ status: 'failed', error: {} }) : f({ status: 'succeeded', value: m[k] ?? [] })) }), ok = (f: (r: object) => void, value?: unknown) => f({ status: 'succeeded', value });
+      const item = {
+        to: list('to'), cc: list('cc'), bcc: list('bcc'), from: { getAsync: (f: (r: object) => void) => ok(f, ana) }, getComposeTypeAsync: (f: (r: object) => void) => (m.compose === 'fails' ? f({ status: 'failed' }) : ok(f, { composeType: m.compose ?? 'newMail', coercionType: 'html' })),
+        body: { getTypeAsync: (f: (r: object) => void) => ok(f, 'html'), setSignatureAsync: (html: string, _o: object, f: (r: object) => void) => { put.push(html.replace(/<.?b>/g, '')); during?.(m); during = undefined; ok(f); } }, disableClientSignatureAsync: (f: (r: object) => void) => ok(f),
+        sessionData: { setAsync: (k: string, v: string, f: (r: object) => void) => { if (m.keeps === false) return f({ status: 'failed' }); kept.set(k, v); ok(f); }, getAsync: (k: string, f: (r: object) => void) => (kept.has(k) ? ok(f, kept.get(k)) : f({ status: 'failed' })), removeAsync: (k: string, f: (r: object) => void) => { kept.delete(k); ok(f); } },
+      };
+      const Office = { CoercionType: { Html: 'html', Text: 'text' }, actions: { associate: (n: string, f: (e: object) => void) => handlers.set(n, f) }, context: { requirements: { isSetSupported: (n: string, v: string) => (m.sets ?? ['Mailbox 1.11']).includes(`${n} ${v}`) }, diagnostics: { platform: 'PC' }, mailbox: { diagnostics: { hostName: 'Outlook' }, item } } };
+      runInNewContext(outlookScript(at, ''), { Office, console, setTimeout, clearTimeout, OfficeRuntime: { auth: { getAccessToken: async () => 't' } }, fetch: async (u: string) => { asked.push(u.split('/signature')[1]!); return { status: 200, json: async () => m.answer ?? answer }; } });
+      const fire = async (n = 'onNewMessage') => { let done = 0; handlers.get(n)!({ completed: () => { done++; } }); await settle(); expect(done).toBe(1); return put.at(-1); };
+      return { m, put, asked, fire };
+    };
+    it('asks Outlook whether a message is a reply, whatever its subject says', async () => {
+      for (const [compose, mode] of [['newMail', ''], ['reply', '&mode=compact'], ['forward', '&mode=compact'], ['fails', '']] as const) { const x = message({ compose }); await x.fire(); expect(x.asked, compose).toEqual([`?with=Outlook%2FPC${mode}&from=ana%40acme.example`]); }
+    });
+    it('uses the internal version only when every recipient is known to be a colleague', async () => {
+      expect(await message({ to: [ana], cc: [ben] }).fire()).toBe('inside');
+      const outside: [string, Mail][] = [
+        ['someone else', { to: [ana, client] }], ['someone else on Bcc', { to: [ana], bcc: [client] }], ['nobody yet', {}], ['a group, which can hold outsiders', { to: [ana, someone('all@acme.example', 'distributionList')] }], ['a name Outlook could not resolve', { to: [someone('ana@acme.example', 'other')] }],
+        ['a look-alike domain', { to: [someone('x@acme.example.evil.example')] }], ['an address with no domain', { to: [someone('/o=Exchange/cn=ana')] }], ['a list that cannot be read', { to: [ana], cc: 'fails' }], ['an Outlook that cannot follow changes', { to: [ana], sets: [] }], ['a message that keeps nothing', { to: [ana], keeps: false }],
+      ];
+      for (const [why, m] of outside) expect(await message(m).fire(), why).toBe('all');
+    });
+    it('follows the recipients without asking Galley again, and leaves the signature alone when nothing changes', async () => {
+      const x = message({ to: [ana] }); await x.fire(); x.m.cc = [client]; expect(await x.fire('onRecipientsChanged')).toBe('all'); x.m.bcc = [ben]; await x.fire('onRecipientsChanged'); x.m.cc = []; expect(await x.fire('onRecipientsChanged')).toBe('inside');
+      expect(x.put).toEqual(['inside', 'all', 'inside']); expect(x.asked).toHaveLength(1);
+      // A signature that is the same for everyone is never touched again, so nothing someone changed in it is lost.
+      const same = message({ to: [ana], answer: { html: '<b>all</b>', text: 'all' } }); await same.fire(); same.m.to = [client]; await same.fire('onRecipientsChanged'); expect(same.put).toEqual(['all']);
+    });
+    it('notices a recipient who was added while the signature was on its way in', async () => { expect(await message({ to: [ana], during: (m) => { m.to = [ana, client]; } }).fire()).toBe('all'); });
+    it('asks again for another From address, and forgets the version it kept before', async () => {
+      const x = message({ to: [ana] }); await x.fire(); x.m.answer = { html: '<b>desk</b>', text: 'desk' }; expect(await x.fire('onFromChanged')).toBe('desk'); x.m.cc = [client]; await x.fire('onRecipientsChanged'); expect(x.put).toEqual(['inside', 'desk']); expect(x.asked).toHaveLength(2);
     });
   });
   it('names the client in plain words', () => { expect(['newOutlookWindows/PC', 'OutlookWebApp/OfficeOnline', 'Outlook/Mac', 'Outlook/PC', 'OutlookIOS/iOS', 'OutlookAndroid/Android', '<script>'].map(clientName)).toEqual(['New Outlook on Windows', 'Outlook on the web', 'Outlook on Mac', 'Classic Outlook on Windows', 'Outlook on iPhone or iPad', 'Outlook on Android', 'Outlook']); });

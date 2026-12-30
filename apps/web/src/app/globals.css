@@ -61,4 +61,11 @@
   .guide img { width: 100%; height: auto; border-radius: var(--radius-sheet); box-shadow: var(--shadow-lift); } .guide blockquote { background: var(--color-wait-wash); border-radius: var(--radius-ctl); padding: 0.85rem 1.1rem; }
   .guide .wide { overflow-x: auto; background: var(--color-sheet); border-radius: var(--radius-sheet); box-shadow: var(--shadow-sheet); } .guide table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; line-height: 1.5; } .guide th { text-align: left; font-size: 0.8125rem; font-weight: 600; color: var(--color-soft); } .guide th, .guide td { padding: 0.7rem 1.1rem; vertical-align: top; } .guide tbody tr { border-top: 1px solid var(--color-line); }
 }
+/* On a phone everything you tap is at least 44px tall, and 16px type keeps the browser from zooming into a field. A screen opts in with `touch`; outside any layer, so it wins over a control's own size. */
+@media (width < 48rem) {
+  .touch :is(button, summary, .field, input[type='color'], a.rounded-ctl, label.rounded-ctl) { min-height: 2.75rem; }
+  .touch :is(button, input[type='color']):is(.size-7, .size-8, .size-9, .min-w-7) { min-width: 2.75rem; }
+  .touch :is(input, select, textarea).field { font-size: 1rem; }
+  .touch label:has(> input:is([type='checkbox'], [type='radio'])) { min-height: 2.75rem; align-items: center; } .touch label > input:is([type='checkbox'], [type='radio']) { margin-top: 0; width: 1.25rem; height: 1.25rem; }
+}
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

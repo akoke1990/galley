@@ -88,8 +88,18 @@ export function googleToken(a: FastifyInstance, scope: string): Map<string, stri
 }
 
 export function mailRoutes(a: FastifyInstance, st: State): void {
-  const tokens = googleToken(a, SCOPE), blocked = new Set<string>();
+  const tokens = googleToken(a, SCOPE), blocked = new Set<string>(), aliases = new Map<string, Map<string, Obj>>();
   const box = (email: string) => { if (!st.items.has(email)) { const name = email.split('@')[0]!.split('.').map((x) => x[0]!.toUpperCase() + x.slice(1)).join(' '); st.items.set(email, { sendAsEmail: email, displayName: name, isPrimary: true, isDefault: true, signature: `<div dir="ltr"><b>${name}</b><br>Acme</div>` }); } return st.items.get(email)!; };
+  const aliasesOf = (email: string) => {
+    let map = aliases.get(email);
+    if (!map) {
+      map = new Map<string, Obj>();
+      map.set(`alias.${email}`, { sendAsEmail: `alias.${email}`, displayName: 'Alias', isPrimary: false, verificationStatus: 'accepted', signature: '' });
+      aliases.set(email, map);
+    }
+    return map;
+  };
+  const entryOf = (ownerEmail: string, address: string): Obj | undefined => (address === ownerEmail ? box(ownerEmail) : aliasesOf(ownerEmail).get(address));
   const owner = (r: FastifyRequest, rep: FastifyReply): string | null => {
     const email = tokens.get((r.headers.authorization ?? '').replace(/^Bearer /, '')), fail = (code: number, status: string) => { void rep.code(code).send({ error: { code, message: `Sandbox: ${status}`, status, errors: [{ reason: status }] } }); return null; };
     if (!email) return fail(401, 'UNAUTHENTICATED');
@@ -97,16 +107,23 @@ export function mailRoutes(a: FastifyInstance, st: State): void {
     return email;
   };
   const root = '/gmail/v1/users/me/settings/sendAs';
-  a.get(root, async (r, rep) => { const e = owner(r, rep); return e ? { sendAs: [{ sendAsEmail: `alias.${e}`, displayName: 'Alias', isPrimary: false, signature: '' }, box(e)] } : rep; });
-  a.get<{ Params: { address: string } }>(`${root}/:address`, async (r, rep) => { const e = owner(r, rep); if (!e) return rep; return r.params.address === e ? box(e) : rep.code(404).send({ error: { code: 404, status: 'NOT_FOUND' } }); });
+  a.get(root, async (r, rep) => { const e = owner(r, rep); return e ? { sendAs: [...aliasesOf(e).values(), box(e)] } : rep; });
+  a.get<{ Params: { address: string } }>(`${root}/:address`, async (r, rep) => { const e = owner(r, rep); if (!e) return rep; const entry = entryOf(e, r.params.address); return entry ?? rep.code(404).send({ error: { code: 404, status: 'NOT_FOUND' } }); });
   a.patch<{ Params: { address: string }; Body: Obj }>(`${root}/:address`, async (r, rep) => {
     const e = owner(r, rep); if (!e) return rep;
-    if (r.params.address !== e) return rep.code(404).send({ error: { code: 404, status: 'NOT_FOUND' } });
+    const entry = entryOf(e, r.params.address);
+    if (!entry) return rep.code(404).send({ error: { code: 404, status: 'NOT_FOUND' } });
     if (typeof r.body?.signature !== 'string' || r.body.signature.length > 10_000) return rep.code(400).send({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
-    const b = box(e); b.signature = rewrite(r.body.signature); (st.extra.writes ??= []).push({ email: e });
-    return b;
+    entry.signature = rewrite(r.body.signature); (st.extra.writes ??= []).push({ email: e, address: r.params.address });
+    return entry;
   });
-  // Test controls: refuse one mailbox, or change a signature as its owner would in Gmail.
+  // Test controls: refuse one mailbox, change or read a signature as its owner would in Gmail, or add an address they send from.
   a.post<{ Body: Obj }>('/_block', async (r) => { if (r.body.on) blocked.add(r.body.email); else blocked.delete(r.body.email); return { ok: true }; });
-  a.post<{ Body: Obj }>('/_edit', async (r) => { box(r.body.email).signature = r.body.signature; return { ok: true }; });
+  a.post<{ Body: Obj }>('/_edit', async (r) => { const target = r.body.address ? entryOf(r.body.email, r.body.address) : box(r.body.email); if (target) target.signature = r.body.signature; return { ok: true }; });
+  a.post<{ Body: Obj }>('/_read', async (r) => ({ signature: entryOf(r.body.email, r.body.address)?.signature ?? null }));
+  a.post<{ Body: Obj }>('/_alias', async (r) => {
+    const { email, sendAsEmail, displayName = 'Alias', verificationStatus = 'accepted', signature = '' } = r.body;
+    aliasesOf(String(email)).set(String(sendAsEmail), { sendAsEmail: String(sendAsEmail), displayName: String(displayName), isPrimary: false, verificationStatus: String(verificationStatus), signature: String(signature) });
+    return { ok: true };
+  });
 }

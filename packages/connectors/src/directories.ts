@@ -76,6 +76,82 @@ export function entra(cfg: ConnectionConfig): HrConnector {
   };
 }
 
+/**
+ * Work-only allowlisted profile fields read from Okta Users API (GET /api/v1/users?limit=200).
+ * Sensitive attributes such as salary, SSN, birthdays, home addresses, and secondEmail are never read.
+ */
+export const OKTA_FIELDS = ['id', 'status', 'profile.displayName', 'profile.firstName', 'profile.lastName', 'profile.email', 'profile.title', 'profile.department', 'profile.city', 'profile.organization', 'profile.primaryPhone'] as const;
+
+function parseNextLink(header: string | string[] | undefined): string | undefined {
+  if (!header) return undefined;
+  const raw = Array.isArray(header) ? header.join(', ') : header;
+  for (const part of raw.split(',')) {
+    const m = /<([^>]+)>\s*;([^]*)/.exec(part);
+    if (m && /\brel\s*=\s*"?next"?/i.test(m[2] ?? '')) return m[1]!.trim();
+  }
+  return undefined;
+}
+
+/** Okta Directory Users API (GET /api/v1/users?limit=200), authenticated with SSWS API token and RFC 5988 Link pagination. */
+export function okta(cfg: ConnectionConfig): HrConnector {
+  const mobile = on(cfg.settings.mobile);
+  const fields = [...OKTA_FIELDS, ...(mobile ? ['profile.mobilePhone'] : [])];
+  const token = cfg.credentials.apiToken ?? cfg.credentials.accessToken ?? '';
+  return {
+    provider: 'okta',
+    source: 'hr',
+    fields,
+    async people() {
+      const c = new Client(cfg), out: HrPerson[] = [];
+      const headers = { Authorization: `SSWS ${token}`, Accept: 'application/json' };
+      const from = (first: string) => async (next: string): Promise<Res> => {
+        let url = c.base(first);
+        if (next) {
+          const u = new URL(next, url), at = new URL(url);
+          if (u.origin !== at.origin || u.pathname !== at.pathname) {
+            throw c.error(200, 'PAGING', 'Okta’s list of people did not continue as expected. Nothing was changed.');
+          }
+          url = u.href;
+        }
+        const r = await c.request({ method: 'GET', url, headers });
+        if (r.status === 401 || r.status === 403) throw c.error(r.status, 'AUTH', 'Okta refused the API token, or it may not list users.');
+        if (r.status !== 200 || !Array.isArray(r.json)) {
+          throw c.error(r.status, undefined, `Okta did not return a list of people (HTTP ${r.status}). Nothing was changed.`);
+        }
+        return r;
+      };
+      const all = (first: string) => everyPage(c, from(first), (r) => [r.json, parseNextLink(r.headers.link)], 'Okta'), users = await all('/api/v1/users?limit=200');
+      // Okta leaves deactivated accounts out of its list. Asked for by name, the recent ones tell for certain who left. Without
+      // that answer they are only missing from the list, and an admin is asked about each.
+      const here = new Set(users.map((u) => str((u.profile as Obj | undefined)?.email).toLowerCase())), since = new Date(Date.now() - 90 * 86_400_000).toISOString();
+      const gone = await all(`/api/v1/users?limit=200&filter=${seg(`status eq "DEPROVISIONED" and lastUpdated gt "${since}"`)}`).catch(() => []);
+      for (const u of [...users, ...gone.filter((g) => !here.has(str((g.profile as Obj | undefined)?.email).toLowerCase()))]) {
+        const id = str(u.id);
+        if (!id) continue;
+        const profile = (u.profile && typeof u.profile === 'object' ? u.profile : {}) as Obj;
+        const status = str(u.status).toUpperCase();
+        // A forgotten password locks someone out for an hour. It doesn't mean they left. Accounts nobody has opened yet say nothing either way.
+        const active: boolean | null = /^(?:ACTIVE|LOCKED_OUT|PASSWORD_EXPIRED|RECOVERY)$/.test(status) ? true : /^(?:DEPROVISIONED|SUSPENDED)$/.test(status) ? false : null;
+        const name = str(profile.displayName) || `${str(profile.firstName)} ${str(profile.lastName)}`.trim();
+        out.push({
+          key: id,
+          email: str(profile.email),
+          active,
+          facts: {
+            name,
+            title: str(profile.title),
+            department: str(profile.department),
+            office: str(profile.city) || str(profile.organization),
+            phone: str(profile.primaryPhone),
+            ...(mobile ? { mobile: str(profile.mobilePhone) } : {}),
+          },
+        });
+      }
+      return out;
+    },
+  };
+}
+
 /** Reads to the end or fails. Half a company would look like the other half had left. */
 async function everyPage(c: Client, page: (next: string) => Promise<Res>, take: (r: Res) => [unknown, unknown], who: string): Promise<Obj[]> {
   const out: Obj[] = [], seen = new Set<string>();

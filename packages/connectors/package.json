@@ -10,7 +10,8 @@
     "typecheck": "tsc -p .",
     "build": "tsc -p .",
     "test": "vitest run",
-    "sandbox": "tsx src/sandbox/main.ts"
+    "sandbox": "tsx src/sandbox/main.ts",
+    "relay": "tsx src/relay-main.ts"
   },
   "dependencies": {
     "@galley/ast": "workspace:*",

@@ -50,7 +50,7 @@ async function insert(m: Extract<ToMain, { type: 'insert' }>): Promise<void> {
     email.x = Math.round(figma.viewport.center.x - EMAIL_WIDTH / 2); email.y = Math.round(figma.viewport.center.y - 200);
     figma.currentPage.appendChild(email);
   }
-  email.setPluginData('fonts', JSON.stringify(m.fonts)); email.setPluginData('palette', JSON.stringify(m.palette));
+  email.setPluginData('fonts', JSON.stringify(m.fonts)); email.setPluginData('palette', JSON.stringify(m.palette)); email.setPluginData('spacing', JSON.stringify(m.spacing ?? []));
   const added: SceneNode[] = [];
   for (const def of m.modules) { const n = build(planModule(def, m.libraryId), kit, hashes) as FrameNode; email.appendChild(n); seal(n); added.push(n); }
   figma.currentPage.selection = added;
@@ -65,6 +65,7 @@ async function restore(id: string, fonts: Fonts): Promise<string | null> {
   if (!old || old.type !== 'FRAME' || !old.parent || !('insertChild' in old.parent)) return null;
   const parent = old.parent, at = parent.children.indexOf(old), el = JSON.parse(old.getPluginData('el')) as Element, images: Record<string, string> = {};
   if (el.type === 'image') { const hash = (JSON.parse(old.getPluginData('snap')) as { image?: string }).image; if (hash) images[el.src] = hash; }
+  if (el.type === 'video') { const hash = (JSON.parse(old.getPluginData('snap')) as { image?: string }).image; if (hash) images[el.thumbnailSrc] = hash; }
   const fresh = build(planElement(el, old.getPluginData('bg'), Number(old.getPluginData('width'))), await loadFonts(fonts), images) as FrameNode;
   parent.insertChild(at, fresh);
   fresh.layoutSizingHorizontal = 'FILL';
@@ -77,7 +78,7 @@ async function read(): Promise<void> {
   const modules = modulesToExport();
   if (new Set(modules.map((n) => n.getPluginData('library'))).size > 1) throw new Error('These modules come from different libraries. Export one library at a time.');
   const { tampered, ...reading } = readModules(modules), email = up(modules[0] ?? null, 'email');
-  const fonts = JSON.parse(email?.getPluginData('fonts') || '{"heading":"Inter","body":"Inter"}') as Fonts, palette = JSON.parse(email?.getPluginData('palette') || '[]') as string[];
+  const fonts = JSON.parse(email?.getPluginData('fonts') || '{"heading":"Inter","body":"Inter"}') as Fonts, palette = JSON.parse(email?.getPluginData('palette') || '[]') as string[], spacing = JSON.parse(email?.getPluginData('spacing') || '[]') as number[];
   const elements = new Map<string, Element>();
   for (const key of Object.keys(reading.nodes)) if (key.includes(':')) { const n = await figma.getNodeByIdAsync(reading.nodes[key]!); if (n) elements.set(key, JSON.parse(n.getPluginData('el')) as Element); }
   for (const id of tampered) {
@@ -88,7 +89,7 @@ async function read(): Promise<void> {
   }
   if (tampered.length) figma.commitUndo();
   reading.images = await withBytes(reading.images);
-  send({ type: 'reading', reading, checks: precheck(reading.modules, (o, id) => elements.get(`${o}:${id}`), palette) });
+  send({ type: 'reading', reading, checks: precheck(reading.modules, (o, id) => elements.get(`${o}:${id}`), palette, spacing) });
 }
 
 async function handle(m: ToMain): Promise<void> {

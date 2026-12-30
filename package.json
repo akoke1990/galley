@@ -19,6 +19,7 @@
     "verify": "node scripts/verify.mjs",
     "check:live": "node scripts/live-check.mjs",
     "password:link": "pnpm --silent --filter @galley/api password:link",
+    "first-admin": "pnpm --silent --filter @galley/api first-admin",
     "db:reset": "node scripts/reset.mjs"
   },
   "devDependencies": {

@@ -100,3 +100,32 @@ export async function stackedPdf(input: StackedPdfInput): Promise<Uint8Array> {
   out.setTitle(input.title); out.setProducer('Galley'); out.setCreator('Galley');
   return out.save();
 }
+
+export interface EvidencePdfOptions {
+  format?: 'Letter' | 'A4';
+  title?: string;
+  assetResolver?: AssetResolver;
+}
+
+/** Prints an approval record page to a Letter or A4 PDF. */
+export async function renderEvidencePdf(evidenceHtml: string, opt: EvidencePdfOptions = {}): Promise<Uint8Array> {
+  const format = opt.format ?? 'Letter';
+  const rawPdf = await withContext(
+    { width: 816, height: 1056, ...(opt.assetResolver ? { assetResolver: opt.assetResolver } : {}) },
+    async (ctx) => {
+      const page = await ctx.newPage();
+      await page.setContent(evidenceHtml, { waitUntil: 'load', timeout: 20_000 });
+      await page.emulateMedia({ media: 'print' });
+      return page.pdf({
+        format,
+        printBackground: true,
+        margin: { top: '0.45in', bottom: '0.5in', left: '0.5in', right: '0.5in' },
+      });
+    },
+  );
+  const doc = await PDFDocument.load(rawPdf);
+  doc.setTitle(opt.title ?? 'Approval record');
+  doc.setProducer('Galley');
+  doc.setCreator('Galley');
+  return doc.save();
+}

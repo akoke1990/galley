@@ -18,7 +18,7 @@ import { sandboxAllowed } from './sso.js';
 export type EmployeeRow = typeof t.employees.$inferSelect;
 export interface Settings { offices: Office[]; selfFields: PersonField[]; outlook: OutlookSettings | null; mailRules: MailRule[]; syncedAt: Partial<Record<Source, string>> }
 /** What people may be allowed to correct themselves. The address they send from and their office belong to the company. */
-export const SELF_FIELDS: readonly PersonField[] = ['name', 'pronouns', 'title', 'phone', 'mobile', 'booking', 'linkedin', 'photo'];
+export const SELF_FIELDS: readonly PersonField[] = ['name', 'pronouns', 'title', 'phone', 'mobile', 'booking', 'linkedin', 'photo', 'credentials', 'license', 'calendarLabel', 'website', 'twitter', 'github'];
 /** Changes to people wait for each other, so two syncs cannot create the same person twice. */
 export const lockEmployees = (tx: Tx, tenantId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`employees:${tenantId}`}, 0))`);
 export async function settingsOf(db: Db | Tx, tenantId: string): Promise<Settings> {
@@ -73,13 +73,21 @@ export class EmployeeService {
     return { ...(await this.stage(actor, 'csv', file.people, { complete: missingLeft, missingLeft })), used: file.used, ignored: file.ignored };
   }
   /** Reads everyone from HR, Google Workspace or Microsoft Entra ID. The connector says which of them it is. */
-  async previewSystem(actor: Actor, connectionId: string) {
-    authorize(actor, 'signature.people');
+  private async readSystem(actor: Actor, connectionId: string) {
     const conn = await loadConnection(this.d.db, actor.tenantId, connectionId);
     try {
       const hr = hrConnector(toConfig(conn, this.d.env.SECRET_KEY)), people = (await hr.people()).map((p): Incoming => ({ key: p.key, email: p.email, active: p.active, facts: { ...Object.fromEntries(Object.entries(p.facts).map(([k, v]) => [k, cleanFact(k, v)])), ...(p.groups ? { groups: p.groups } : {}), ...(p.mail !== undefined ? { mail: p.mail } : {}) } }));
-      return { ...(await this.stage(actor, hr.source, people, { complete: true, missingLeft: false })), used: [...hr.fields], ignored: [] };
+      return { hr, people, options: { complete: true, missingLeft: false } };
     } catch (e) { throw upstream(e); }
+  }
+  async previewSystem(actor: Actor, connectionId: string) {
+    authorize(actor, 'signature.people'); const { hr, people, options } = await this.readSystem(actor, connectionId);
+    return { ...(await this.stage(actor, hr.source, people, options)), used: [...hr.fields], ignored: [] };
+  }
+  /** How many people a system would change, by kind. Keeps nothing, so it never replaces a preview someone is still reading. */
+  async compareSystem(actor: Actor, connectionId: string): Promise<Record<string, number>> {
+    authorize(actor, 'signature.people'); const { hr, people, options } = await this.readSystem(actor, connectionId), rows = await this.d.db.select().from(t.employees).where(eq(t.employees.tenantId, actor.tenantId));
+    return planPeople(rows, people, hr.source, options, new Date().toISOString()).reduce<Record<string, number>>((n, c) => ({ ...n, [c.kind]: (n[c.kind] ?? 0) + 1 }), {});
   }
   /** Applies exactly what was previewed. If people changed in between, the preview no longer holds and is refused. */
   async applyImport(actor: Actor, id: string) {
@@ -124,7 +132,7 @@ export class EmployeeService {
   /** Checks one corrected value. An empty value hides the detail; null goes back to what the sources say. */
   private correction(k: PersonField, v: string, by: Correction['by']): Correction {
     let value = cleanFact(k, v);
-    if ((k === 'booking' || k === 'linkedin') && value) { const link = safeLink(/^[a-z]+:/i.test(value) ? value : `https://${value}`); if (!link || (k === 'linkedin' && !/^https:\/\/([a-z]+\.)?linkedin\.com\//.test(link))) throw new GalleyError('VALIDATION', k === 'linkedin' ? 'Use the address of a LinkedIn page.' : 'Use a full https address.'); value = link; }
+    if ((k === 'booking' || k === 'linkedin' || k === 'website' || k === 'twitter' || k === 'github') && value) { const link = safeLink(/^[a-z]+:/i.test(value) ? value : `https://${value}`); if (!link || (k === 'linkedin' && !/^https:\/\/([a-z]+\.)?linkedin\.com\//.test(link))) throw new GalleyError('VALIDATION', k === 'linkedin' ? 'Use the address of a LinkedIn page.' : 'Use a full https address.'); value = link; }
     if (k === 'name' && !value) throw new GalleyError('VALIDATION', 'A signature needs a name.');
     return { value, by, at: new Date().toISOString() };
   }
@@ -213,6 +221,20 @@ export class EmployeeService {
       const who = { tenantId: row!.tenantId, userId: row!.id, name: 'The person themselves', via: 'service' as const, clientName: 'personal page' };
       if (Object.keys(edits).length) await this.edit(tx, who, row!, edits, 'person');
       if (photo !== undefined) await this.setPhoto(tx, who, row!, photo);
+    });
+  }
+  async setOwnBadge(token: string, badgeKey: string | null, allowedKeys: string[]) {
+    const next = badgeKey?.trim() || null;
+    if (next !== null && !allowedKeys.includes(next)) {
+      throw new GalleyError('VALIDATION', `Event badge "${next}" is not approved for your signature.`, { available: allowedKeys });
+    }
+    await this.d.db.transaction(async (tx) => {
+      const found = await this.byLink(tx, token);
+      const [row] = await tx.select().from(t.employees).where(eq(t.employees.id, found.id)).for('update');
+      if (!row) throw new GalleyError('NOT_FOUND', 'Person not found.');
+      await tx.update(t.employees).set({ eventBadge: next, updatedAt: new Date() }).where(eq(t.employees.id, row.id));
+      const who = { tenantId: row.tenantId, userId: row.id, name: 'The person themselves', via: 'service' as const, clientName: 'personal page' };
+      await audit(tx, who, 'employee.badge_changed', { type: 'person', id: row.id }, { from: row.eventBadge ?? null, to: next });
     });
   }
 

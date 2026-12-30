@@ -6,7 +6,7 @@ import { blocksMd, mdBlocks } from './slots.js';
 /** Where a change lands, in terms a screen can point at. */
 export interface Target { label: string; moduleId?: number; module?: string; elementId?: number; element?: string; audienceId?: string; audience?: string; setting?: 'title' | 'subject' | 'preheader' }
 /** One piece of copy a model may write. `view` is all it sees; the rest stays here. */
-export interface Place { ref: string; field: 'content' | 'label' | 'alt' | 'caption' | 'submitLabel' | 'variables' | 'setting'; view: PlaceView; target: Target; variable?: string; dynamicId?: string; element?: Element }
+export interface Place { ref: string; field: 'content' | 'label' | 'alt' | 'caption' | 'submitLabel' | 'variables' | 'setting' | 'eyebrow' | 'metric' | 'body' | 'playLabel'; view: PlaceView; target: Target; variable?: string; dynamicId?: string; element?: Element }
 export interface PlaceView { ref: string; module: string; purpose: string; kind: 'text' | 'heading' | 'button' | 'image_alt' | 'plain' | 'setting'; current: string; url?: string; base?: string; audience?: string; maxChars?: number; minChars?: number }
 
 /** Copy as a person reads it. */
@@ -29,6 +29,15 @@ function elementPlaces(el: Element, m: ModuleInstance, seg?: { id: string; name:
     case 'table': return [make('caption', 'plain', el.caption, { part: 'caption', purpose: `${name} caption` })];
     case 'form': return [make('submitLabel', 'button', el.submitLabel, { part: 'submit', purpose: `${name} button` })];
     case 'custom': return el.variables.filter((v) => v.editable && v.type === 'text').map((v) => make('variables', 'plain', v.value, { part: v.key, purpose: v.label, variable: v.key, limits: { ...limits, ...(v.maxChars ? { maxChars: v.maxChars } : {}) } }));
+    case 'callout': return [
+      ...(el.eyebrow ? [make('eyebrow', 'plain', el.eyebrow, { part: 'eyebrow', purpose: `${name} eyebrow` })] : []),
+      make('metric', 'plain', el.metric, { part: 'metric', purpose: `${name} metric` }),
+      make('body', 'plain', el.body, { part: 'body', purpose: `${name} body` }),
+    ];
+    case 'video': return [
+      make('alt', 'image_alt', el.alt, { part: 'alt', purpose: `${name} alt`, limits: { maxChars: Math.min(g.maxChars ?? 250, 250) } }),
+      ...(el.playLabel ? [make('playLabel', 'button', el.playLabel, { part: 'play', purpose: `${name} play label` })] : []),
+    ];
     default: return [];
   }
 }

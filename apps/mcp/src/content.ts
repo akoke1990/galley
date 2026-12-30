@@ -2,14 +2,19 @@ import { elementsOf, type Doc, type Element, type ElementPatch, type ModuleInsta
 import { RichBlock as RichBlockSchema } from '@galley/ast';
 import * as z from 'zod/v4';
 
-export const ELEMENT_TYPES = ['text', 'button', 'image', 'divider', 'table', 'custom', 'accordion', 'carousel', 'form'] as const;
+export const ELEMENT_TYPES = ['text', 'button', 'image', 'divider', 'spacer', 'social', 'callout', 'video', 'table', 'custom', 'accordion', 'carousel', 'form'] as const;
+const SOCIAL_NETWORKS = ['linkedin', 'x', 'github', 'youtube', 'instagram', 'facebook', 'website'] as const;
 const fields = {
-  text: z.string().optional().describe('Plain copy for a text element or button label. Lines become paragraphs, "- " and "1. " lines become real lists, and the first line keeps the slot\'s heading.'),
+  text: z.string().optional().describe('Plain copy for a text element, button label or video play label. Lines become paragraphs, "- " and "1. " lines become real lists, and the first line keeps the slot\'s heading.'),
   content: z.array(RichBlockSchema).optional().describe('Rich text blocks for a text element, for bold, links or mixed blocks. Use instead of text.'),
   imageContent: z.object({ source_url: z.string().max(2048).optional().describe('A gallery image `url` or `src`, or a public https link'), alt: z.string().optional(), decorative: z.boolean().optional() }).strict().optional(),
-  link: z.object({ url: z.string() }).strict().optional().describe('Destination of a button or image. For links inside text use content.'),
-  style: z.object({ color: z.string().optional(), background: z.string().optional(), fontSize: z.number().optional(), align: z.enum(['left', 'center', 'right']).optional(), radius: z.number().optional(), thickness: z.number().optional(), lineHeight: z.number().optional() }).strict().optional(),
+  link: z.object({ url: z.string() }).strict().optional().describe('Destination of a button, image or video. For links inside text use content.'),
+  style: z.object({ color: z.string().optional(), background: z.string().optional(), fontSize: z.number().optional(), align: z.enum(['left', 'center', 'right']).optional(), radius: z.number().optional(), thickness: z.number().optional(), lineHeight: z.number().optional(), iconSize: z.number().int().min(16).max(40).optional(), accentColor: z.string().optional(), buttonColor: z.string().optional() }).strict().optional(),
   visibility: z.enum(['visible', 'hidden']).optional(),
+  height: z.number().int().min(4).max(160).optional().describe('Spacer height in pixels'),
+  links: z.array(z.object({ network: z.enum(SOCIAL_NETWORKS), url: z.string(), label: z.string().optional(), tracking: z.record(z.string(), z.string()).optional(), trackingDisabled: z.boolean().optional() }).strict()).min(1).max(10).optional().describe('Social elements only: ordered social links'),
+  callout: z.object({ eyebrow: z.string().optional(), metric: z.string().optional(), body: z.string().optional() }).strict().optional().describe('Callout elements only: eyebrow, headline metric and body copy'),
+  video: z.object({ thumbnailSrc: z.string().max(2048).optional().describe('Gallery image url or src, or a public https thumbnail link'), videoUrl: z.string().max(2048).optional().describe('Destination URL for the video'), alt: z.string().optional(), playLabel: z.string().optional().describe('Play button label'), width: z.number().int().positive().optional(), height: z.number().int().positive().optional() }).strict().optional().describe('Video elements only: thumbnail, destination URL, alt text and play label'),
   variables: z.record(z.string(), z.string()).optional().describe('Custom elements only: values by variable key. Markup is never writable.'),
   table: z.object({ caption: z.string().optional(), headers: z.array(z.string()).optional(), rows: z.array(z.array(z.string())).optional() }).strict().optional(),
   items: z.array(z.object({ title: z.string(), body: z.string() })).optional().describe('Accordion items'),
@@ -37,29 +42,75 @@ export function textBlocks(text: string, current?: RichBlock[]): RichBlock[] {
 }
 
 /** Gallery links and asset ids point at the same stored image. */
-export function assetSrc(url: string, apiUrl: string): string | null {
+export function assetSrc(url: string, apiUrl: string | readonly string[]): string | null {
   if (/^asset:[A-Za-z0-9_-]+$/.test(url)) return url;
-  return url.startsWith(`${apiUrl}/a/`) && /^[A-Za-z0-9_-]+$/.test(url.slice(apiUrl.length + 3)) ? `asset:${url.slice(apiUrl.length + 3)}` : null;
+  const bases = Array.isArray(apiUrl) ? apiUrl : [apiUrl];
+  for (const base of bases) {
+    const clean = base.replace(/\/$/, '');
+    if (url.startsWith(`${clean}/a/`) && /^[A-Za-z0-9_-]+$/.test(url.slice(clean.length + 3))) {
+      return `asset:${url.slice(clean.length + 3)}`;
+    }
+  }
+  return null;
 }
-export interface Converted { patch: ElementPatch; upload?: { url: string; alt?: string }; notes: string[] }
+export interface Converted { patch: ElementPatch; upload?: { url: string; alt?: string; field?: 'src' | 'thumbnailSrc' }; notes: string[] }
 /** Maps tool fields to an element patch. What it can't express is noted, never dropped silently. */
-export function toPatch(el: Element, type: string, f: Fields, apiUrl: string): Converted | { mismatch: string } {
+export function toPatch(el: Element, type: string, f: Fields, apiUrl: string | readonly string[]): Converted | { mismatch: string } {
   if (el.type !== type) return { mismatch: `This element is a ${el.type}, not a ${type}. Read the email again.` };
   const patch: Record<string, unknown> = {}, notes: string[] = [];
   let upload: Converted['upload'];
   if (f.content && el.type === 'text') patch.content = f.content;
   else if (f.text !== undefined && el.type === 'text') patch.content = textBlocks(f.text, el.content);
   else if (f.text !== undefined && el.type === 'button') patch.label = f.text;
+  else if (f.text !== undefined && el.type === 'video') patch.playLabel = f.text;
   else if (f.text !== undefined || f.content) notes.push(`A ${el.type} has no text to set.`);
   if (f.imageContent) {
-    if (el.type !== 'image') notes.push(`A ${el.type} has no image to set.`);
-    else {
+    if (el.type === 'image') {
       if (f.imageContent.alt !== undefined) patch.alt = f.imageContent.alt;
       if (f.imageContent.decorative !== undefined) patch.decorative = f.imageContent.decorative;
-      if (f.imageContent.source_url) { const src = assetSrc(f.imageContent.source_url, apiUrl); if (src) patch.src = src; else upload = { url: f.imageContent.source_url }; }
+      if (f.imageContent.source_url) { const src = assetSrc(f.imageContent.source_url, apiUrl); if (src) patch.src = src; else upload = { url: f.imageContent.source_url, field: 'src' }; }
+    } else if (el.type === 'video') {
+      if (f.imageContent.alt !== undefined) patch.alt = f.imageContent.alt;
+      if (f.imageContent.decorative !== undefined) notes.push('Video thumbnails cannot be marked decorative.');
+      if (f.imageContent.source_url) { const src = assetSrc(f.imageContent.source_url, apiUrl); if (src) patch.thumbnailSrc = src; else upload = { url: f.imageContent.source_url, field: 'thumbnailSrc' }; }
+    } else {
+      notes.push(`A ${el.type} has no image to set.`);
     }
   }
-  if (f.link) { if (el.type === 'button' || el.type === 'image') patch.url = f.link.url; else notes.push('Links inside text go in content, on the words they belong to.'); }
+  if (f.link) {
+    if (el.type === 'button' || el.type === 'image') patch.url = f.link.url;
+    else if (el.type === 'video') patch.videoUrl = f.link.url;
+    else notes.push('Links inside text go in content, on the words they belong to.');
+  }
+  if (f.height !== undefined) {
+    if (el.type === 'spacer' || el.type === 'image' || el.type === 'video') patch.height = f.height;
+    else notes.push(`A ${el.type} has no height to set.`);
+  }
+  if (f.links) {
+    if (el.type === 'social') patch.links = f.links;
+    else notes.push(`A ${el.type} has no social links to set.`);
+  }
+  if (f.callout) {
+    if (el.type === 'callout') {
+      if (f.callout.eyebrow !== undefined) patch.eyebrow = f.callout.eyebrow;
+      if (f.callout.metric !== undefined) patch.metric = f.callout.metric;
+      if (f.callout.body !== undefined) patch.body = f.callout.body;
+    } else {
+      notes.push(`A ${el.type} has no callout fields to set.`);
+    }
+  }
+  if (f.video) {
+    if (el.type === 'video') {
+      if (f.video.videoUrl !== undefined) patch.videoUrl = f.video.videoUrl;
+      if (f.video.alt !== undefined) patch.alt = f.video.alt;
+      if (f.video.playLabel !== undefined) patch.playLabel = f.video.playLabel;
+      if (f.video.width !== undefined) patch.width = f.video.width;
+      if (f.video.height !== undefined) patch.height = f.video.height;
+      if (f.video.thumbnailSrc) { const src = assetSrc(f.video.thumbnailSrc, apiUrl); if (src) patch.thumbnailSrc = src; else upload = { url: f.video.thumbnailSrc, field: 'thumbnailSrc' }; }
+    } else {
+      notes.push(`A ${el.type} has no video fields to set.`);
+    }
+  }
   if (f.style) patch.style = f.style;
   if (f.visibility) patch.visible = f.visibility === 'visible';
   if (f.variables) patch.variables = f.variables;

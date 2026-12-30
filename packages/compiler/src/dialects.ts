@@ -5,7 +5,7 @@ import { esc } from './text.js';
 /** The content can't be expressed on the chosen platform. The message is safe to show. */
 export class CompileError extends Error { override name = 'CompileError'; }
 
-export const DIALECTS = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'mailgun'] as const;
+export const DIALECTS = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'mailgun', 'klaviyo', 'resend', 'postmark'] as const;
 export type DialectId = (typeof DIALECTS)[number];
 /**
  * Something the platform must hold alongside the HTML because it can't run conditions inline.
@@ -108,4 +108,43 @@ export function eloqua(map: FieldMap = {}): Dialect {
     },
   };
 }
-export const dialect = (id: DialectId, map: FieldMap = {}): Dialect => ({ sfmc, marketo, braze, ajo, eloqua, mailgun })[id](map);
+/** Klaviyo runs Django templates. `person|lookup` reads any profile property, including names with spaces. */
+export function klaviyo(map: FieldMap = {}): Dialect {
+  const std = new Set(['first_name', 'last_name', 'email']);
+  const f = (a: string) => (std.has(a) && !map[a] ? a : `person|lookup:${str(map[a] ?? a, "'")}`);
+  // Klaviyo stores yes and no as 1 and 0.
+  const val = (p: Predicate) => (typeof p.value === 'boolean' ? String(Number(p.value)) : lit(p, "'"));
+  const pred = (p: Predicate) => (p.op === 'exists' ? f(p.attribute) : p.op === 'contains' ? `${str(p.value, "'")} in ${f(p.attribute)}` : `${f(p.attribute)} ${SYMBOL[p.op as Compare]} ${val(p)}`);
+  return {
+    id: 'klaviyo',
+    tag: (n, fb) => `{{ ${f(n)}|default:${str(fb, "'")} }}`,
+    system: (n) => (n === 'unsubscribe' ? '{% unsubscribe_link %}' : '{% web_view_link %}'),
+    conditional: (_d, b) => ({ html: chain(b, { if: (c) => `{% if ${c} %}`, elseif: (c) => `{% elif ${c} %}`, else: '{% else %}', end: '{% endif %}' }, (c) => join(c, 'and', 'or', pred)) }),
+  };
+}
+
+const plainName = (platform: string, n: string) => { if (!/^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/.test(n)) throw new CompileError(`${platform} cannot use “${n}” as an attribute name.`); return n; };
+/** For platforms that can fill in a name but can't choose between audiences. Dropping an audience would ship something nobody approved. */
+const oneAudience = (platform: string) => (): never => { throw new CompileError(`${platform} cannot choose between audiences. Deploy this email to a platform that can, or export the ZIP to get a file for each audience.`); };
+const noWebVersion = (platform: string): never => { throw new CompileError(`${platform} has no view-in-browser link. Use a header without that link.`); };
+const literal = (fb: string) => esc(fb.replace(/[{}|]/g, ''));
+
+export function resend(map: FieldMap = {}): Dialect {
+  return {
+    id: 'resend',
+    tag: (n, fb) => `{{{contact.${plainName('Resend', map[n] ?? n)}|${literal(fb)}}}}`,
+    system: (n) => (n === 'unsubscribe' ? '{{{RESEND_UNSUBSCRIBE_URL}}}' : noWebVersion('Resend')),
+    conditional: oneAudience('Resend'),
+  };
+}
+
+/** Postmark templates show or skip a section depending on whether a value was given. They can't compare values. */
+export function postmark(map: FieldMap = {}): Dialect {
+  return {
+    id: 'postmark',
+    tag: (n, fb) => { const x = plainName('Postmark', map[n] ?? n), other = literal(fb); return `{{#${x}}}{{.}}{{/${x}}}${other ? `{{^${x}}}${other}{{/${x}}}` : ''}`; },
+    system: (n) => (n === 'unsubscribe' ? '{{{ pm:unsubscribe }}}' : noWebVersion('Postmark')),
+    conditional: oneAudience('Postmark'),
+  };
+}
+export const dialect = (id: DialectId, map: FieldMap = {}): Dialect => ({ sfmc, marketo, braze, ajo, eloqua, mailgun, klaviyo, resend, postmark })[id](map);

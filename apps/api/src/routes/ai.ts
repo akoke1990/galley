@@ -71,7 +71,7 @@ export function aiRoutes(app: App, s: Services) {
     const { row, ctx } = await docs.read(actor, req.params.id); if (row.channel === 'signature') throw new GalleyError('VALIDATION', 'The AI reviewer reads marketing copy, not signatures.');
     if (req.body.save_version !== undefined && row.saveVersion !== req.body.save_version) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again first.', { yours: req.body.save_version, current: row.saveVersion });
     const cfg = await llmConfig(d, actor.tenantId), r = await modelErrors(() => reviewCopy(cfg, row.doc, ctx, { ...(row.brief ? { brief: row.brief } : {}), signal: AbortSignal.timeout(BUDGET_MS) }));
-    await db.transaction((tx) => audit(tx, actor, 'ai.reviewed', { type: 'email', id: row.id }, { provider: r.writer.provider, model: r.writer.model, saveVersion: row.saveVersion, contentHash: row.contentHash, findings: r.findings.length, discarded: r.discarded }));
+    await db.transaction((tx) => audit(tx, actor, 'ai.reviewed', { type: 'email', id: row.id }, { provider: r.writer.provider, model: r.writer.model, saveVersion: row.saveVersion, contentHash: row.contentHash, findings: r.findings.length, discarded: r.discarded, ...(r.unreviewed ? { unreviewed: r.unreviewed } : {}) }));
     return { data: { save_version: row.saveVersion, content_hash: row.contentHash, advisory: true, ...r } };
   });
 

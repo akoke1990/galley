@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { and, asc, desc, eq, gt, sql, type SQL } from 'drizzle-orm';
 import { canonicalJson, sha256 } from '@galley/ast';
 import type { Actor } from '@galley/governance';
@@ -46,6 +47,25 @@ async function walk(db: Tx, tenantId: string): Promise<ChainResult> {
     state = verifyRows(rows, state.head, state.entries);
     if (!state.valid) return state;
   }
+}
+/** Where the log stood at one moment. Whoever can change the database can rewrite the whole chain, but not a signed copy kept elsewhere. */
+export interface Receipt { tenantId: string; seq: number; hash: string; entries: number; valid: boolean; anchoredAt: string }
+export type ReceiptCheck = { genuine: false; reason: string } | { genuine: true; reason: null; anchoredAt: string; entries: number; /** Whether the log still says everything it said then. */ matches: boolean; /** Entries written since. */ since: number };
+const receiptSeal = (key: string, r: Receipt) => createHmac('sha256', createHmac('sha256', key).update('galley-audit-receipt').digest()).update(canonicalJson(JSON.parse(JSON.stringify(r)))).digest();
+
+export async function issueReceipt(db: Db, key: string, tenantId: string): Promise<Receipt & { signature: string }> {
+  const c = await verifyChain(db, tenantId), r = { tenantId, seq: c.entries, hash: c.head, entries: c.entries, valid: c.valid, anchoredAt: new Date().toISOString() };
+  return { ...r, signature: receiptSeal(key, r).toString('hex') };
+}
+export async function checkReceipt(db: Db, key: string, tenantId: string, given: Record<string, unknown>): Promise<ReceiptCheck> {
+  // deploy/scripts/anchor-audit-head.sh keeps the same facts under its own names.
+  const of = (...names: string[]) => names.map((n) => given[n]).find((x) => x !== undefined), signed = of('signature', 'server_signature');
+  const r = { tenantId: of('tenantId', 'server_tenantId'), seq: of('seq', 'server_seq'), hash: of('hash', 'head'), entries: of('entries'), valid: of('valid'), anchoredAt: of('anchoredAt', 'server_anchoredAt') } as Receipt;
+  const got = Buffer.from(typeof signed === 'string' && /^[0-9a-f]{64}$/i.test(signed) ? signed : '', 'hex'), want = receiptSeal(key, r);
+  if (got.length !== want.length || !timingSafeEqual(got, want) || r.tenantId !== tenantId) return { genuine: false, reason: 'This workspace didn’t issue this receipt, or it was changed afterwards.' };
+  const now = await verifyChain(db, tenantId), [entry] = await db.select({ hash: t.auditLog.hash }).from(t.auditLog).where(and(eq(t.auditLog.tenantId, tenantId), eq(t.auditLog.seq, r.seq)));
+  const matches = (r.seq ? entry?.hash : GENESIS) === r.hash && (now.valid || now.brokenAt! > r.seq);
+  return { genuine: true, reason: null, anchoredAt: r.anchoredAt, entries: r.entries, matches, since: Math.max(0, now.entries - r.seq) };
 }
 export async function listAudit(db: Db, tenantId: string, q: { targetId?: string; action?: string; limit: number; before?: number }) {
   const w: SQL[] = [eq(t.auditLog.tenantId, tenantId)];

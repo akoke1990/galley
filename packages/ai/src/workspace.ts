@@ -2,7 +2,7 @@ import type { Doc } from '@galley/ast';
 import { GalleyError, applyOps, evaluateVoice, type Declined, type Op, type PolicyContext } from '@galley/governance';
 import { z } from 'zod';
 import type { Flag } from './facts.js';
-import { LLM_PROVIDERS, LlmError, complete, type LlmConfig } from './gateway.js';
+import { LLM_PROVIDERS, LlmError, answeredBy, complete, type Effort, type LlmConfig } from './gateway.js';
 import type { Target } from './places.js';
 
 /** What the API accepts from any client. A Segment Set is named by id, so AI can't write audience rules either. */
@@ -15,7 +15,9 @@ export interface Round { attempted: number; accepted: number; declined: { rule: 
 export interface Writer { provider: string; label: string; model: string; sample: boolean }
 /** Applies one operation to a working copy through the same checks a save uses. Nothing is stored. */
 export type TryOp = (doc: Doc, op: AiOp) => Promise<{ doc: Doc; declined: Declined[] }>;
-export const writerOf = (cfg: LlmConfig): Writer => ({ provider: cfg.provider, label: LLM_PROVIDERS.find((p) => p.id === cfg.provider)!.label, model: cfg.model, sample: cfg.provider === 'mock' });
+export const writerOf = (cfg: LlmConfig): Writer => ({ provider: cfg.provider, label: LLM_PROVIDERS.find((p) => p.id === cfg.provider)!.label, model: answeredBy(cfg), sample: cfg.provider === 'mock' });
+/** One first answer, then two chances to repair what the check refused. */
+export const MAX_ROUNDS = 3;
 export const MAX_CHANGES = 40, MAX_REQUEST_CHARS = 200_000, MAX_REASON = 240;
 
 /** Refusals that come from the limits put on AI, not from a rule an admin wrote. */
@@ -27,10 +29,13 @@ export const tryWith = (ctx: PolicyContext): TryOp => async (doc, op) => {
 };
 
 type Item = Omit<Change, 'id' | 'requires'> & { key: string; requires: string[] };
+type Offer = Omit<Item, 'requires' | 'flags' | 'notes'> & Partial<Pick<Item, 'requires' | 'flags' | 'notes'>>;
+const whole = (x: Offer): Item => ({ requires: [], flags: [], notes: [], ...x, reason: x.reason.slice(0, MAX_REASON) }), invented = (x: Item) => x.flags.filter((f) => f.type === 'added').length;
 // Additions come first and removals last, so any accepted subset still finds the modules it names.
 const RANK: Record<string, number> = { update_settings: 0, set_tracking: 0, add_module: 1, apply_segment_set: 3, update_segment: 4, move_module: 5, delete_module: 6 };
 export class Workspace {
   doc: Doc; items: Item[] = []; refused: Refusal[] = [];
+  private reserve = new Map<string, Item>();
   constructor(readonly start: Doc, private tryOp: TryOp) { this.doc = start; }
   /** Tries one change. A refusal is a result, whichever way the rules report it. */
   private async run(doc: Doc, op: AiOp): Promise<{ doc: Doc; declined: Declined[] }> {
@@ -40,20 +45,35 @@ export class Workspace {
   /** What the rules say about a change, without making it. */
   async test(op: AiOp): Promise<Declined[]> { return (await this.run(this.doc, op)).declined; }
   has(key: string) { return this.items.some((i) => i.key === key); }
-  async attempt(item: Omit<Item, 'requires' | 'flags' | 'notes'> & Partial<Pick<Item, 'requires' | 'flags' | 'notes'>>): Promise<Declined[]> {
+  async attempt(item: Offer): Promise<Declined[]> {
     const { doc, declined } = await this.run(this.doc, item.op);
-    if (!declined.length) { this.doc = doc; this.items.push({ requires: [], flags: [], notes: [], ...item, reason: item.reason.slice(0, MAX_REASON) }); }
+    if (!declined.length) { this.doc = doc; this.items.push(whole(item)); }
     return declined;
+  }
+  /**
+   * The check every piece of copy goes through. It makes the change, or returns everything wrong with it so one more try can fix all of it.
+   * `faults` never pass. `doubts` are worth one more try but a person may overrule them, so that version waits in reserve: the next try can be worse, or never come.
+   */
+  async offer(item: Offer, faults: Declined[], doubts: Declined[] = []): Promise<Declined[]> {
+    if (!faults.length && !doubts.length) { const first = this.reserve.get(item.key); return this.attempt(first && invented(first) < invented(whole(item)) ? first : item); }
+    const broken = [...(await this.test(item.op)), ...faults];
+    if (!broken.length) this.reserve.set(item.key, whole(item));
+    return [...broken, ...doubts];
   }
   /** Takes changes back out, with anything that depended on them. */
   async drop(keys: string[]): Promise<void> {
     const gone = new Set(keys);
     for (let n = -1; n !== gone.size; ) { n = gone.size; for (const i of this.items) if (i.requires.some((r) => gone.has(r))) gone.add(i.key); }
     this.items = this.items.filter((i) => !gone.has(i.key));
-    await this.replay();
+    await this.rebuild();
   }
-  /** Applies what is left from the start, in the order it will be sent. What no longer fits is refused. */
+  /** Ends the tries: brings in what waited in reserve and was never bettered, then puts every change in the order it will be sent. */
   async replay(): Promise<void> {
+    for (const [key, item] of this.reserve) if (!this.has(key)) this.items.push(item);
+    this.reserve.clear(); await this.rebuild();
+  }
+  /** Applies what is left from the start. What no longer fits is refused. */
+  private async rebuild(): Promise<void> {
     const sorted = this.items.map((x, n) => ({ x, n })).sort((a, b) => (RANK[a.x.op.op] ?? 2) - (RANK[b.x.op.op] ?? 2) || a.n - b.n).map(({ x }) => x), kept: Item[] = [];
     let doc = this.start;
     for (const i of sorted) {
@@ -84,12 +104,14 @@ export type Edits = z.infer<typeof Edits>;
 /** Text from people and files goes in as JSON with no angle brackets, so it can't close its section and pose as something else. */
 export const asData = (v: unknown) => JSON.stringify(v, null, 1).replace(/</g, '\\u003c');
 export const fence = (tag: string, text: string) => `<${tag}>\n${asData(text)}\n</${tag}>\n\n`;
+/** How hard the model should think, by the kind of work. Judging risk gets the most, and a few short ideas get the least. */
+const EFFORT: Record<string, Effort> = { review: 'high', ab_variants: 'low' };
+/** What is wrong with an answer's form, in words a model can act on. */
+export const misshapen = (shape: z.ZodType) => (answer: unknown): string | null => { const r = shape.safeParse(answer); return r.success ? null : r.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || 'answer'}: ${i.message}`).join('; ').slice(0, 600); };
 export async function ask<T>(cfg: LlmConfig, x: { system: string; before?: string; request: object; schema: Record<string, unknown>; shape: z.ZodType<T>; signal?: AbortSignal; meta?: object }): Promise<T> {
   const user = `${x.before ?? ''}<request>\n${asData(x.request)}\n</request>`;
   if (user.length > MAX_REQUEST_CHARS) throw new GalleyError('VALIDATION', 'This is too much text for one request. Choose one section and try again.');
-  const r = x.shape.safeParse(await complete(cfg, { system: x.system, user, schema: x.schema, signal: x.signal, meta: { ...x.request, ...x.meta } }));
-  if (!r.success) throw new LlmError('The model returned an unexpected shape. Try again.', cfg.provider);
-  return r.data;
+  return x.shape.parse(await complete(cfg, { system: x.system, user, schema: x.schema, check: misshapen(x.shape), effort: EFFORT[(x.request as { task?: string }).task ?? ''] ?? 'medium', signal: x.signal, meta: { ...x.request, ...x.meta } }));
 }
 /** After the first pass, a failed call keeps what already passed instead of losing it. */
 export const softly = async <T>(first: boolean, f: () => Promise<T>): Promise<T | string> => { try { return await f(); } catch (e) { if (first || !(e instanceof LlmError)) throw e; return e.message; } };

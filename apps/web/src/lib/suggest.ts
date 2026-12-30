@@ -13,7 +13,7 @@ export interface Proposal {
   issues?: (QaIssue & { outcome: 'fixed' | 'needs_person'; changes: string[]; why?: string })[]; segment_set?: { id: string; name: string }; audiences?: { id: string; name: string; fallback: boolean; copy: Copy[] }[];
 }
 export interface Finding { id: string; kind: string; concern: 'high' | 'medium' | 'low'; quote: string; target: Target; why: string; suggestion: string; compare?: { quote: string; target: Target }; source: 'rule' | 'model' }
-export interface Reading { save_version: number; findings: Finding[]; discarded: number; checked: number; writer: Writer; notice: string }
+export interface Reading { save_version: number; findings: Finding[]; discarded: number; checked: number; writer: Writer; notice: string; /** Why the model read nothing. */ unreviewed?: string }
 
 /** Choosing a change brings everything it needs. Leaving one out drops everything that needs it. */
 export function choose(list: Change[], now: ReadonlySet<string>, id: string, on: boolean): Set<string> {

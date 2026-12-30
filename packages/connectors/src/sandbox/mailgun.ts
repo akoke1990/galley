@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { sandboxResults, type SandboxState } from './ecosystem.js';
 
-/** Mailgun's template addresses, from its published API description. Sending is left out on purpose: Galley never uses it. */
+/** Mailgun's templates, test messages and results, from its published API description. */
 export const SANDBOX_MAILGUN = { key: 'sandbox-mailgun-key', domain: 'mail.acme.example' } as const;
 type Obj = Record<string, any>;
-export function mailgunRoutes(a: FastifyInstance, st: { items: Map<string, Obj> }): void {
+export function mailgunRoutes(a: FastifyInstance, st: SandboxState): void {
   const no = (rep: FastifyReply, code: number, message: string) => rep.code(code).send({ message });
   a.addHook('preHandler', async (r, rep) => {
     if (r.headers.authorization !== `Basic ${Buffer.from(`api:${SANDBOX_MAILGUN.key}`).toString('base64')}`) return no(rep, 401, 'Invalid private key');
-    if ((r.params as Obj).domain !== SANDBOX_MAILGUN.domain) return no(rep, 404, 'Domain not found');
+    if ('domain' in (r.params as Obj) && (r.params as Obj).domain !== SANDBOX_MAILGUN.domain) return no(rep, 404, 'Domain not found');
   });
   const fields = async (r: FastifyRequest): Promise<Obj | null> => { if (!r.isMultipart()) return null; const out: Obj = {}; for await (const p of r.parts()) if (p.type === 'field') out[p.fieldname] = p.value; return out; };
   /** What the docs say headers may hold. */
@@ -32,5 +33,19 @@ export function mailgunRoutes(a: FastifyInstance, st: { items: Map<string, Obj> 
     if (t.versions.some((v: Obj) => v.tag === String(b.tag).toLowerCase())) return no(rep, 409, 'version already exists'); if (t.versions.length >= 40) return no(rep, 400, 'version limit reached');
     const active = b.active === 'yes' || !t.versions.length, v = version(b, active, h); if (active) for (const x of t.versions) x.active = false; t.versions.push(v);
     return { message: 'new version of the template has been stored', template: { ...about(t), version: brief(v) } };
+  });
+  a.post('/v3/:domain/messages', async (r, rep) => {
+    const b = r.isMultipart() ? await fields(r) : (r.body as Obj);
+    if (!b?.from || !b?.to || !b?.subject || !b?.html) return no(rep, 400, 'from, to, subject, and html are required');
+    const id = `<${randomUUID()}@${SANDBOX_MAILGUN.domain}>`;
+    (st.extra.sent ??= []).push({ id, ...b });
+    return { id, message: 'Queued. Thank you.' };
+  });
+  a.post('/v1/analytics/metrics', async (r, rep) => {
+    const b = r.body as Obj, by = (k: string) => (b?.filter?.AND as Obj[] | undefined)?.find((x) => x.attribute === k && x.comparator === '=')?.values?.[0]?.value as string | undefined, tag = by('tag');
+    if (!Array.isArray(b?.metrics) || b.metrics.length > 10 || !Array.isArray(b.dimensions) || b.dimensions.length > 3) return no(rep, 400, 'metrics (up to 10) and dimensions (up to 3) are required');
+    if (by('domain') !== SANDBOX_MAILGUN.domain || !tag) return { items: [] };
+    const m = sandboxResults(st, tag), all: Obj = m ? { accepted_count: m.sent, unique_opened_count: m.opens, unique_clicked_count: m.clicks, unsubscribed_count: m.unsubscribes, bounced_count: m.bounces } : {};
+    return { items: m ? [{ dimensions: [{ dimension: 'tag', value: tag, display_value: tag }], metrics: Object.fromEntries((b.metrics as string[]).filter((k) => k in all).map((k) => [k, all[k]])) }] : [] };
   });
 }

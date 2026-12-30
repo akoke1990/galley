@@ -2,7 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { createHash } from 'node:crypto';
 import { guardOptions, isLoopback } from './guard.js';
-import type { ConnectionConfig, MissingDependency, ProviderId, RequestLog } from './types.js';
+import type { ConnectionConfig, EmailMetrics, MissingDependency, ProviderId, RequestLog } from './types.js';
 
 export class ConnectorError extends Error {
   readonly missing?: MissingDependency[];
@@ -125,4 +125,14 @@ export async function imsToken(c: Client, defaultScope: string): Promise<{ value
   const r = await c.request({ method: 'POST', url: c.auth('/ims/token/v3'), form: { client_id: k.clientId ?? '', client_secret: k.clientSecret ?? '', grant_type: 'client_credentials', scope: String(c.cfg.settings.scope ?? defaultScope) } });
   if (r.status !== 200 || !r.json?.access_token) throw c.error(r.status, r.json?.error ?? 'AUTH', `Adobe sign-in failed: ${r.json?.error_description ?? r.json?.error ?? 'unexpected response'}.`);
   return { value: r.json.access_token, seconds: Number(r.json.expires_in) || 3600 };
+}
+
+/** Adds up a platform's rows of counts, by the names it uses. Refuses a count that is missing or isn't a whole number. */
+export function tally(c: Client, platform: string, rows: Record<string, unknown>[], names: Record<keyof EmailMetrics, string>): EmailMetrics {
+  const sum = (k: keyof EmailMetrics) => rows.reduce((total, row) => {
+    const v = row?.[names[k]];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw c.error(0, 'NO_COUNT', `${platform} left out “${names[k]}”, so Galley can’t use these results.`);
+    return total + v;
+  }, 0);
+  return { sent: sum('sent'), opens: sum('opens'), clicks: sum('clicks'), unsubscribes: sum('unsubscribes'), bounces: sum('bounces') };
 }

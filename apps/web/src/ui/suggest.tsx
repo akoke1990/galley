@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'; import type { Variant } from '@galley/ast'; import type { Declined } from '@galley/governance';
-import { morph } from '@/lib/motion'; import { choose, compose, isSetup, spot, wordDiff, type Change, type Flag, type Proposal, type Writer } from '@/lib/suggest'; import type { Suggest } from '@/lib/use-suggest'; import type { Mark, Sel } from './builder/canvas'; import { Icon } from './icons'; import { Button, ChangeRow, Note, Pin, Segmented, Working, useToast } from './kit'; import { useWide } from '@/lib/wide'; import { useSpace } from './workspace';
+import { morph } from '@/lib/motion'; import { choose, compose, isSetup, spot, wordDiff, type Change, type Flag, type Proposal, type Writer } from '@/lib/suggest'; import type { Suggest } from '@/lib/use-suggest'; import { prefillAsk } from './ask'; import type { Mark, Sel } from './builder/canvas'; import { Icon } from './icons'; import { Button, ChangeRow, Note, Pin, Segmented, Working, useToast } from './kit'; import { useWide } from '@/lib/wide'; import { useSpace } from './workspace';
 type Open = NonNullable<Suggest['open']>;
 const KIND: Record<Flag['kind'], string> = { number: 'number', percentage: 'percentage', price: 'price', date: 'date', claim: 'claim', name: 'name' };
 /** Facts a suggestion brought in or lost. Red and first, because this is what a tired reader misses. */
@@ -12,6 +12,33 @@ export const Wrote = ({ w, children }: { w: Writer; children?: ReactNode }) => <
 const propOf = (c: Change) => { const o = c.op as { background?: string; variation?: string; patch?: { visible?: boolean; style?: Record<string, unknown> } }; return o.background ? 'background' : o.variation !== undefined ? 'style' : o.patch?.visible !== undefined ? 'shown or hidden' : ({ color: 'text color', fontSize: 'size', background: 'fill color', align: 'alignment' } as Record<string, string>)[Object.keys(o.patch?.style ?? {})[0] ?? ''] ?? 'style'; };
 const whereOf = (c: Change) => (c.kind === 'style' ? `${c.target.label}, ${propOf(c)}` : c.kind === 'module' ? (c.op.op === 'add_module' ? 'New section' : c.op.op === 'delete_module' ? 'Section removed' : `${c.target.label}, moved`) : c.target.label);
 function What({ c }: { c: Change }) { return c.kind === 'module' || c.kind === 'style' ? <p className="flex flex-wrap items-center gap-x-2 text-[1.0625rem]">{c.before && <><span className="sr-only">Now: </span><del className="text-soft decoration-soft/70">{c.before}</del></>}{c.after && <><span className="sr-only">Suggested: </span><ins className="rounded-[5px] bg-act-wash px-1.5 py-0.5 font-semibold text-act-dark">{c.after}</ins></>}</p> : <Diff before={c.before} after={c.after} />; }
+
+function refinePromptForChange(c: Change, said?: string): { label: string; prompt: string } {
+  const dropped = c.flags.filter((f) => f.type === 'dropped').map((f) => `"${f.text}"`);
+  const added = c.flags.filter((f) => f.type === 'added').map((f) => `"${f.text}"`);
+  const place = whereOf(c);
+  if (dropped.length) {
+    return {
+      label: 'Retry keeping facts',
+      prompt: `${said ? `${said}. ` : ''}Rewrite ${place} while keeping ${dropped.join(' and ')}.`,
+    };
+  }
+  return {
+    label: 'Adjust this',
+    prompt: `${said ? `${said}. ` : ''}Rewrite ${place} without introducing ${added.join(' and ')}.`,
+  };
+}
+
+function refinePromptForRefused(d: Declined & { target: Proposal['refused'][number]['target']; text?: string }): string {
+  const where = d.target?.label ? ` in ${d.target.label}` : '';
+  if (d.rule === 'prohibited-term' && typeof d.allowed === 'string' && d.allowed) {
+    return `Rewrite${where} using "${d.allowed}" instead of "${String(d.attempted ?? '')}".`;
+  }
+  if (d.rule === 'max-chars' && typeof d.allowed === 'number') {
+    return `Shorten${where} to under ${d.allowed} characters.`;
+  }
+  return `Adjust${where} so it satisfies: ${d.message}`;
+}
 
 const arrive = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
 /** Draws the open suggestions on the page itself: chosen changes in place, each one numbered, with a way back to the page as it is. */
@@ -44,8 +71,8 @@ export function Inbox({ p }: { p: ReturnType<typeof useProof> }) { const { doc, 
 
 const lone = (d: Declined & { text?: string }) => d.code === 'LOCKED_CONTENT';
 /** Suggestions the rules turned down, and parts nobody could do. */
-export function TurnedDown({ p }: { p: Proposal }) {
-  return <>{p.refused.length > 0 && <section className="space-y-3"><h3 className="text-sm font-semibold text-stop">{p.refused.length} not allowed by a rule</h3><ul className="space-y-4">{p.refused.map((d, i) => <li key={i} className={`rounded-xl px-3.5 py-3 ${lone(d) ? 'bg-wait-wash' : 'bg-stop-wash'}`}><ChangeRow where={d.target?.label} why={<>{lone(d) && <Icon n="lock" size={13} className="mr-1.5 inline text-wait" />}{d.message}</>} {...(!lone(d) && (d.text || typeof d.attempted === 'string') ? { before: (d.text ?? String(d.attempted)).replace(/^#+ /, '') } : {})} /></li>)}</ul></section>}
+export function TurnedDown({ p, onRefine }: { p: Proposal; /** Pre-fills Ask Galley with a follow-up prompt. */ onRefine?: (prompt: string) => void }) {
+  return <>{p.refused.length > 0 && <section className="space-y-3"><h3 className="text-sm font-semibold text-stop">{p.refused.length} not allowed by a rule</h3><ul className="space-y-4">{p.refused.map((d, i) => <li key={i} className={`rounded-xl px-3.5 py-3 ${lone(d) ? 'bg-wait-wash' : 'bg-stop-wash'}`}><ChangeRow where={d.target?.label} why={<>{lone(d) && <Icon n="lock" size={13} className="mr-1.5 inline text-wait" />}{d.message}</>} {...(!lone(d) && (d.text || typeof d.attempted === 'string') ? { before: (d.text ?? String(d.attempted)).replace(/^#+ /, '') } : {})}>{onRefine && !lone(d) && <div className="pt-1"><Button small look="quiet" icon="spark" className="-ml-2" onClick={() => onRefine(refinePromptForRefused(d))}>Adjust this</Button></div>}</ChangeRow></li>)}</ul></section>}
     {p.cannot.length > 0 && <section className="space-y-1.5"><h3 className="text-sm font-semibold">Not done</h3><ul className="space-y-1.5 text-sm text-ink-2">{p.cannot.map((x, i) => <li key={i} className="flex gap-2"><span aria-hidden className="mt-[0.55rem] h-px w-2.5 shrink-0 bg-edge" />{x}</li>)}</ul></section>}</>;
 }
 /** What the checks say with everything accepted. The server ran them; nothing here is estimated. */
@@ -72,17 +99,18 @@ export function useChoice() {
 }
 /** The list beside the page: every change with its own yes or no, then one save. */
 export function Ledger({ active, onActive, onSaved, onPick }: { active: string | null; onActive: (id: string | null) => void; onSaved?: (kind: string) => void; onPick?: (s: Sel, variants: string[]) => void }) {
-  const { suggest } = useSpace(), wide = useWide(), { open, chosen, close } = suggest, { said, setSaid, set, no, list } = useChoice(), head = useRef<HTMLHeadingElement>(null), rows = useRef<HTMLOListElement>(null);
+  const { suggest, canEdit, email } = useSpace(), wide = useWide(), { open, chosen, close } = suggest, { said, setSaid, set, no, list } = useChoice(), head = useRef<HTMLHeadingElement>(null), rows = useRef<HTMLOListElement>(null);
   // On a small screen this panel is brought forward a moment after it is made, and a hidden heading cannot take focus, so it tries for a few frames.
   useEffect(() => { let t = 0, tries = 0; const go = () => { head.current?.focus({ preventScroll: true }); if (document.activeElement !== head.current && ++tries < 30) t = requestAnimationFrame(go); else if (innerWidth < 1024) scrollTo(0, 0); }; go(); return () => cancelAnimationFrame(t); }, []); useEffect(() => { if (active) rows.current?.querySelector(`[data-row="${active}"]`)?.scrollIntoView({ block: 'nearest' }); }, [active]);
   // Choosing a mark on the page goes to its row. Choosing from the list stays put.
   useEffect(() => { const li = active && wide ? rows.current?.querySelector<HTMLElement>(`[data-row="${active}"]`) : null; if (li && !li.contains(document.activeElement)) li.focus({ preventScroll: true }); }, [active, wide]); if (!open) return null;
   const n = list.length, all = n > 0 && chosen.size === n, person = open.issues?.filter((i) => i.outcome === 'needs_person') ?? [], solves = (c: Change) => open.issues?.filter((i) => i.changes.includes(c.id)) ?? [], solved = (x: { changes: string[] }) => x.changes.every((id) => chosen.has(id));
+  const refine = canEdit && email.channel !== 'signature' ? (prompt: string) => { prefillAsk(prompt); close(); } : undefined;
   return <section aria-label="Suggested changes" className="flex min-h-full flex-col"><div className="flex-1 space-y-5 pb-5"><header className="space-y-1.5"><div className="flex items-start justify-between gap-2"><h2 ref={head} tabIndex={-1} className="title text-2xl outline-none">{n ? `${n} suggested ${n === 1 ? 'change' : 'changes'}` : 'No changes to suggest'}</h2><Button small look="quiet" className="-mr-2" onClick={() => { close(); refocus(); }}>{n ? 'Discard' : 'Close'}</Button></div>{open.ask.said && <p className="line-clamp-3 text-sm text-ink-2" title={open.ask.said}>You asked: “{open.ask.said}”</p>}<Wrote w={open.writer}>{n > 0 && 'Nothing is saved until you accept it.'}</Wrote></header>
       {open.ask.kind === 'fix' && <Proven p={open} all={all} />}
-      {n > 0 && <ol ref={rows} className="divide-y divide-line">{list.map((c, i) => { const on = chosen.has(c.id); return <li key={c.id} data-row={c.id} tabIndex={-1} className={`-mx-2 rounded-lg px-2 py-4 outline-none transition-colors duration-150 ${active === c.id ? 'bg-well shadow-[inset_3px_0_0_var(--color-act)]' : ''}`}><ChangeRow n={i + 1} tone={c.flags.length ? 'stop' : 'act'} {...(c.target.setting ? {} : { onPin: () => onActive(c.id) })} chosen={on} accept={{ label: 'Accept', run: () => set(c.id, true) }} skip={{ label: 'Skip', run: () => set(c.id, false) }}><p className="order-first text-xs font-semibold text-ink-2">{whereOf(c)}</p><Flags list={c.flags} /><What c={c} /><p className="text-sm text-soft">{c.reason}</p>{c.notes.map((x, j) => <p key={j} className="text-sm text-soft">{x}</p>)}{c.requires.length > 0 && <p className="text-sm text-soft">Needs change {c.requires.map(no).join(', ')}.</p>}{solves(c).map((x, j) => <p key={j} className={`flex gap-1.5 text-sm ${solved(x) ? 'text-go' : 'text-stop'}`}><Icon n={solved(x) ? 'check' : 'alert'} size={14} className="mt-0.5" /><span><strong>{solved(x) ? 'Fixed' : 'Not fixed'}:</strong> {x.message}</span></p>)}</ChangeRow></li>; })}</ol>}
+      {n > 0 && <ol ref={rows} className="divide-y divide-line">{list.map((c, i) => { const on = chosen.has(c.id), chip = c.flags.length > 0 && refine ? refinePromptForChange(c, open.ask.said) : null; return <li key={c.id} data-row={c.id} tabIndex={-1} className={`-mx-2 rounded-lg px-2 py-4 outline-none transition-colors duration-150 ${active === c.id ? 'bg-well shadow-[inset_3px_0_0_var(--color-act)]' : ''}`}><ChangeRow n={i + 1} tone={c.flags.length ? 'stop' : 'act'} {...(c.target.setting ? {} : { onPin: () => onActive(c.id) })} chosen={on} accept={{ label: 'Accept', run: () => set(c.id, true) }} skip={{ label: 'Skip', run: () => set(c.id, false) }}><p className="order-first text-xs font-semibold text-ink-2">{whereOf(c)}</p><Flags list={c.flags} /><What c={c} /><p className="text-sm text-soft">{c.reason}</p>{c.notes.map((x, j) => <p key={j} className="text-sm text-soft">{x}</p>)}{c.requires.length > 0 && <p className="text-sm text-soft">Needs change {c.requires.map(no).join(', ')}.</p>}{solves(c).map((x, j) => <p key={j} className={`flex gap-1.5 text-sm ${solved(x) ? 'text-go' : 'text-stop'}`}><Icon n={solved(x) ? 'check' : 'alert'} size={14} className="mt-0.5" /><span><strong>{solved(x) ? 'Fixed' : 'Not fixed'}:</strong> {x.message}</span></p>)}{chip && <div className="pt-0.5"><Button small look="quiet" icon="spark" className="-ml-2" onClick={() => refine!(chip.prompt)}>{chip.label}</Button></div>}</ChangeRow></li>; })}</ol>}
       {person.length > 0 && <section className="space-y-2"><h3 className="flex items-center gap-2 font-semibold"><Icon n="people" className="text-wait" />{person.length} {person.length === 1 ? 'needs' : 'need'} a person</h3><ul className="divide-y divide-line overflow-hidden rounded-xl shadow-[0_0_0_1px_var(--color-line)]">{person.map((x, i) => <li key={i} className="space-y-1 px-3.5 py-3 text-sm"><p className="font-medium">{x.message}</p><p className="text-soft">{x.why}</p>{onPick && x.moduleId !== undefined && <Button small look="quiet" className="-ml-2.5" onClick={() => { close(); onPick({ moduleId: x.moduleId!, ...(x.elementId ? { elementId: x.elementId } : {}) }, x.variants); }}>Close these and open it</Button>}</li>)}</ul></section>}
-      {open.ask.kind !== 'fix' && <Proven p={open} all={all} />}<TurnedDown p={open} /></div>
+      {open.ask.kind !== 'fix' && <Proven p={open} all={all} />}<TurnedDown p={open} onRefine={refine} /></div>
     <SaveBar said={said} onSay={setSaid} onSaved={onSaved} className="-mx-4 !px-4 max-lg:bottom-(--tabs,3.6rem) lg:-bottom-3.5 lg:-mb-3.5" /></section>;
 }
 /** Waiting for an answer, or why there is none. */

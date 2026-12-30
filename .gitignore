@@ -3,10 +3,13 @@ dist
 .next
 .turbo
 .env
+.env.*
+!.env*.example
+*.dump
 *.tsbuildinfo
 test-results
 playwright-report
 .artifacts
 next-env.d.ts
 e2e/results
-e2e/results.json
+e2e/results*.json

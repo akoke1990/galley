@@ -23,7 +23,7 @@ export const employees = pgTable('employees', {
   id: id(), tenantId: tenant(), email: text('email').notNull(), sources: jsonb('sources').$type<Partial<Record<Source, SourceRecord>>>().notNull().default({}),
   /** Kept apart from the sources, so the next sync cannot undo what a person corrected. */
   edits: jsonb('edits').$type<Partial<Record<PersonField, Correction>>>().notNull().default({}),
-  photoId: text('photo_id'), /** Microsoft's permanent ID for the account, kept from the first time Outlook asks. User names can change hands; this cannot. */ outlookId: text('outlook_id'), /** Chosen by an admin. Empty means the rules or the sources decide. */ mailSystem: text('mail_system').$type<MailSystem>(), pilot: boolean('pilot').notNull().default(false), leftAt: at('left_at'),
+  photoId: text('photo_id'), /** Microsoft's permanent ID for the account, kept from the first time Outlook asks. User names can change hands; this cannot. */ outlookId: text('outlook_id'), /** Chosen by an admin. Empty means the rules or the sources decide. */ mailSystem: text('mail_system').$type<MailSystem>(), pilot: boolean('pilot').notNull().default(false), eventBadge: text('event_badge'), leftAt: at('left_at'),
   /** A personal page for corrections and copying. Only the hash is stored. */
   linkHash: text('link_hash').unique(), linkExpiresAt: at('link_expires_at'), createdAt: created(), updatedAt: at('updated_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('employees_email').on(t.tenantId, t.email)]);
@@ -54,14 +54,17 @@ export const signatureReleases = pgTable('signature_releases', {
   createdBy: text('created_by').notNull(), createdAt: created(),
 }, (t) => [uniqueIndex('signature_releases_version').on(t.emailId, t.contentHash, t.outputHash)]);
 
-export type RolloutAudience = 'pilot' | 'everyone' | 'restore' | 'check';
-export const signatureRollouts = pgTable('signature_rollouts', { id: id(), tenantId: tenant(), /** The Google connection. Empty when a run only reaches people on Microsoft 365. */ connectionId: text('connection_id').references(() => connections.id), audience: text('audience').$type<RolloutAudience>().notNull(), status: text('status').$type<'running' | 'done'>().notNull().default('running'), createdBy: text('created_by').notNull(), finishedAt: at('finished_at'), createdAt: created() }, (t) => [index('signature_rollouts_tenant').on(t.tenantId, t.createdAt)]);
+/** `scheduled` brings people up to date by itself. It leaves out whoever had theirs undone or changed it themselves. */
+export type RolloutAudience = 'pilot' | 'everyone' | 'scheduled' | 'restore' | 'check';
+export const signatureRollouts = pgTable('signature_rollouts', { id: id(), tenantId: tenant(), /** The Google connection. Empty when a run only reaches people on Microsoft 365. */ connectionId: text('connection_id').references(() => connections.id), audience: text('audience').$type<RolloutAudience>().notNull(), includeAliases: boolean('include_aliases').notNull().default(false), status: text('status').$type<'running' | 'done'>().notNull().default('running'), createdBy: text('created_by').notNull(), finishedAt: at('finished_at'), createdAt: created() }, (t) => [index('signature_rollouts_tenant').on(t.tenantId, t.createdAt)]);
 export type ResultStatus = 'waiting' | 'working' | 'done' | 'failed' | 'skipped';
 export const signatureResults = pgTable('signature_results', {
   id: id(), rolloutId: text('rollout_id').notNull().references(() => signatureRollouts.id, { onDelete: 'cascade' }), employeeId: text('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }), /** Which system this result is about. */ system: text('system').$type<MailSystem>().notNull(), releaseId: text('release_id').references(() => signatureReleases.id),
   status: text('status').$type<ResultStatus>().notNull().default('waiting'), message: text('message'), attempts: integer('attempts').notNull().default(0), updatedAt: at('updated_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('signature_results_person').on(t.rolloutId, t.employeeId, t.system), index('signature_results_employee').on(t.employeeId)]);
 
+/** One more address someone sends as. `original` is encrypted. `print` is the fingerprint of what Gmail stored after Galley wrote. */
+export interface SavedAlias { address: string; original: string; print: string }
 /**
  * What Galley knows about one person in one mail system. In Gmail, Galley writes to the mailbox, and the signature found
  * there first is kept encrypted. In Outlook nothing is written: `releaseId` is what the add-in may have, and `fetchedAt` is
@@ -72,4 +75,5 @@ export const signatureMailboxes = pgTable('signature_mailboxes', {
   original: text('original'), originalAt: at('original_at'), releaseId: text('release_id').references(() => signatureReleases.id), /** Hash of what Galley sent. */ sentHash: text('sent_hash'), /** Fingerprint of what the mail service then stored, which is never the same text. */ storedPrint: text('stored_print'),
   appliedAt: at('applied_at'), restoredAt: at('restored_at'), checkedAt: at('checked_at'), drifted: boolean('drifted').notNull().default(false),
   fetchedAt: at('fetched_at'), fetchedReleaseId: text('fetched_release_id').references(() => signatureReleases.id), /** Outlook on the web, Windows, Mac or a phone, as Outlook names itself. */ fetchedWith: text('fetched_with'),
+  /** Send-as addresses Galley has written to, each with the signature it had before. */ aliases: jsonb('aliases').$type<SavedAlias[]>().notNull().default([]),
 }, (t) => [uniqueIndex('signature_mailboxes_person').on(t.employeeId, t.service)]);

@@ -10,11 +10,12 @@
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start": "tsx --env-file-if-exists=../../.env src/main.ts",
     "typecheck": "tsc -p .",
-    "build": "tsc -p . && esbuild src/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/main.js",
+    "build": "tsc -p . && esbuild src/main.ts src/db/first-admin.ts src/db/password-link.ts --bundle --platform=node --format=esm --packages=external --outdir=dist --entry-names=[name]",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=../../.env src/db/migrate.ts",
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts",
     "password:link": "tsx --env-file-if-exists=../../.env src/db/password-link.ts",
+    "first-admin": "tsx --env-file-if-exists=../../.env src/db/first-admin.ts",
     "test": "vitest run"
   },
   "dependencies": {
@@ -49,6 +50,7 @@
   "devDependencies": {
     "drizzle-kit": "^0.31.0",
     "@types/pg": "^8.11.0",
-    "acorn": "^8.19.2"
+    "acorn": "^8.19.2",
+    "fflate": "^0.8.2"
   }
 }

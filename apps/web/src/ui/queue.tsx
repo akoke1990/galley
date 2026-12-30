@@ -1,13 +1,13 @@
 'use client';
-import Link from 'next/link'; import { useData } from '@/lib/api'; import { day, homeOf, when } from '@/lib/doc'; import type { EmailBrief, EmailFull } from '@/lib/types'; import { Icon } from './icons'; import { Empty, Loading, StatusTag, Tag, linkLook } from './kit'; import { PageThumb } from './miniature';
+import Link from 'next/link'; import { useData } from '@/lib/api'; import { day, homeOf, when } from '@/lib/doc'; import type { EmailBrief, EmailFull } from '@/lib/types'; import { Icon } from './icons'; import { Empty, Loading, StatusTag, Tag, linkLook, useCan } from './kit'; import { PageThumb } from './miniature'; import { BannerReviews, type Banner } from './signatures/banners';
 export interface QueueItem { email: { id: string; name: string; lang: string; channel?: EmailBrief['channel'] }; stage: { name: string; dueAt: string; overdue: boolean }; yours: boolean; requestedAt: string }
 export const Due = ({ s }: { s: QueueItem['stage'] }) => (s.overdue ? <Tag tone="stop" icon="alert">Overdue since {day(s.dueAt)}</Tag> : <span className="text-sm text-soft">Due {day(s.dueAt)}</span>);
 /** Every review in progress, each shown with its whole route: who signed, who has it, who is next. */
 export function ReviewQueue() {
-  const { data, error } = useData<QueueItem[]>('/v1/reviews'), mails = useData<EmailBrief[]>('/v1/emails?page_size=100&status=in_review').data; if (!data) return <Loading error={error} what="Opening the queue" />;
-  if (!data.length) return <div className="space-y-10"><Empty title="Nothing is in review">When someone sends work for review, it appears here with everyone who has to sign it.</Empty><Done /></div>;
+  const { data, error } = useData<QueueItem[]>('/v1/reviews'), mails = useData<EmailBrief[]>('/v1/emails?page_size=100&status=in_review').data, sees = useCan()('signature.preview'), banners = useData<Banner[]>(sees ? '/v1/signatures/banners?waiting=1' : null).data; if (!data) return <Loading error={error} what="Opening the queue" />;
+  if (!data.length) return <div className="space-y-10">{banners?.length ? <BannerReviews /> : <Empty title="Nothing is in review">When someone sends work for review, it appears here with everyone who has to sign it.</Empty>}<Done /></div>;
   const group = (title: string, list: QueueItem[]) => list.length > 0 && <section className="space-y-3"><h2>{title}</h2><ul className="space-y-5">{list.map((x, i) => <Routed key={x.email.id} x={x} m={mails?.find((e) => e.id === x.email.id)} full={i < 8} />)}</ul></section>;
-  return <div className="space-y-10">{group('Waiting on you', data.filter((x) => x.yours))}{group('Waiting on others', data.filter((x) => !x.yours))}<p className="text-sm text-soft">Stages sign in order. An edit to the page ends its review, so what was signed is what ships.</p>{data.length < 3 && <Done />}</div>;
+  return <div className="space-y-10">{group('Waiting on you', data.filter((x) => x.yours))}{sees && <BannerReviews />}{group('Waiting on others', data.filter((x) => !x.yours))}<p className="text-sm text-soft">Stages sign in order. An edit to the page ends its review, so what was signed is what ships.</p>{data.length < 3 && <Done />}</div>;
 }
 function Routed({ x, m, full }: { x: QueueItem; m?: EmailBrief; full: boolean }) {
   const r = useData<EmailFull>(full ? `/v1/emails/${x.email.id}` : null).data?.review, now = r?.stages.find((s) => !s.decision);

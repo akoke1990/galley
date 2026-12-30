@@ -19,6 +19,44 @@ test('work accounts can be required, and a super admin still has a way in', asyn
   } finally { await a.getByRole('button', { name: 'Stop requiring it' }).click(); await expect(a.getByRole('button', { name: 'Require work accounts' })).toBeVisible(); await c.close(); }
   await p.close().catch(() => undefined);
 });
+test('a library that was just saved reads as saved', async ({ as }) => {
+  // The database gives an object's keys back shortest first, whatever order they were added in.
+  const p = await as('brand'); await p.goto('/admin/libraries'); const check = (n: string) => p.getByRole('combobox', { name: n, exact: true });
+  const saved = async (...to: [string, string][]) => { for (const [n, v] of to) await choose(check(n), v); await expect(p.getByText('Unsaved changes')).toBeVisible(); await p.getByRole('button', { name: 'Save library' }).click(); await expect(p.getByText('Unsaved changes')).toHaveCount(0); await expect(p.getByRole('button', { name: 'Save library' })).toBeDisabled(); };
+  const long = 'Image weight', short = 'Links need text', was = [await check(long).innerText(), await check(short).innerText()] as const; await saved([long, 'Off'], [short, 'Warns']); await saved([long, was[0]], [short, was[1]]);
+  await p.reload(); await expect(check(long)).toHaveText(was[0]); await expect(p.getByText('Unsaved changes')).toHaveCount(0);
+});
+test('an approved campaign that comes out differently says why, and can go back to review', async ({ as }) => {
+  const brand = await as('brand'), p = await as('marketer'), send = { headers: { origin: WEB } }, get = async (who: typeof p, u: string) => (await (await who.request.get(`/api/v1${u}`)).json()).data;
+  const wealth = ((await get(p, '/libraries')) as { id: string; key: string }[]).find((l) => l.key === 'wealth_management')!.id, lib = (await get(p, `/libraries/${wealth}`)) as { templates: { id: string; name: string }[] };
+  const { id, save_version } = (await (await p.request.post('/api/v1/emails', { ...send, data: { name: 'Quick redraw', template_id: lib.templates.find((t) => t.name === 'Client invitation')!.id, settings: { title: 'Review', subject: 'Your yearly review', preheader: 'Pick a time that suits you.' }, tracking: { utm_campaign: 'redraw' } } })).json()).data.email as { id: string; save_version: number };
+  expect((await p.request.post(`/api/v1/emails/${id}/review`, { ...send, data: { save_version } })).status()).toBe(200); const { content_hash } = await get(p, `/emails/${id}`);
+  for (const who of ['lead', 'reviewer', 'legal'] as const) expect((await (await as(who)).request.post(`/api/v1/emails/${id}/review/decision`, { ...send, data: { decision: 'approved', content_hash } })).status()).toBe(200);
+  const ready = p.getByRole('heading', { name: 'Signed, checked and ready to release' }); await p.goto(`/emails/${id}/release`); await expect(ready).toBeVisible();
+  type Book = { id: string; version: number; data: { fonts: { body: string } } }; const book = async () => ((await get(brand, '/brand-books')) as Book[]).find((b) => b.id === first.id)!, first = ((await get(brand, '/brand-books')) as (Book & { name?: string; data: { name?: string } })[]).find((b) => /wealth/i.test(`${b.name} ${b.data.name}`))!;
+  const font = async (body: string) => { const b = await book(); const r = await brand.request.put(`/api/v1/brand-books/${b.id}`, { ...send, data: { version: b.version, data: { ...b.data, fonts: { ...b.data.fonts, body } } } }); expect(r.status(), await r.text()).toBe(200); }, was = first.data.fonts.body;
+  await font('Verdana, Arial, sans-serif');
+  try {
+    await p.reload(); await expect(p.getByRole('heading', { name: '1 thing left before release' })).toBeVisible(); await expect(p.getByText(/^Nobody edited it, but the Brand Book, the library rules or a Galley update changed how it comes out\./)).toBeVisible();
+    await expect(p.getByRole('button', { name: 'Deploy as a draft' })).toBeDisabled(); await clean(p); await p.getByRole('main').getByRole('link', { name: 'Go to review' }).click();
+    await expect(p.getByText(/^Nobody edited this campaign, but/)).toBeVisible(); await expect(p.getByText('Signed by everyone')).toHaveCount(0); await p.getByRole('button', { name: 'Request review again' }).click(); await expect(p.getByText(/^Version \d+ is in review\./)).toBeVisible();
+    // The next change of the same kind can't trap it in a review nobody is able to sign.
+    await font(was); const lead = await as('lead'); await lead.goto(`/emails/${id}/review`); await expect(lead.getByText(/^Nobody edited this campaign, but/)).toBeVisible(); await expect(lead.getByRole('heading', { name: 'Your turn to sign' })).toHaveCount(0);
+    await p.reload(); await p.getByRole('button', { name: 'Request review again' }).click(); await expect(p.getByText(/^Version \d+ is in review\./)).toBeVisible(); await lead.reload(); await expect(lead.getByRole('heading', { name: 'Your turn to sign' })).toBeVisible();
+  } finally { if ((await book()).data.fonts.body !== was) await font(was); await p.request.patch(`/api/v1/emails/${id}`, { ...send, data: { archived: true } }); }
+});
+test('updating a section says once what the new version did not take', async ({ as }) => {
+  const brand = await as('brand'), p = await as('marketer'), send = { headers: { origin: WEB } }, get = async (u: string) => (await (await p.request.get(`/api/v1${u}`)).json()).data, wealth = ((await get('/libraries')) as { id: string; key: string }[]).find((l) => l.key === 'wealth_management')!.id;
+  const publish = async (maxChars?: number) => { const def = { key: 'quick_note', name: 'Quick note', category: 'Content', rationale: 'For this test', role: 'content', channels: ['email'], version: 1, style: { background: '#FFFFFF' }, backgrounds: ['#FFFFFF'], variations: [], rows: [{ columns: [{ width: 100, elements: [{ id: 1, type: 'text', name: 'Note', visible: true, style: {}, guardrails: maxChars ? { maxChars } : {}, content: [{ type: 'paragraph', runs: [{ text: 'A short note' }] }] }] }] }] };
+    for (const [path, data] of [['/modules', def], ['/modules/quick_note/publish', { update_policy: 'optional', library_ids: [wealth] }]] as const) { const r = await brand.request.post(`/api/v1${path}`, { ...send, data }); expect(r.status(), await r.text()).toBe(200); } };
+  await publish(); const lib = (await get(`/libraries/${wealth}`)) as { templates: { id: string; name: string }[] }, made = (await (await p.request.post('/api/v1/emails', { ...send, data: { name: 'Quick update', template_id: lib.templates.find((t) => t.name === 'Client invitation')!.id } })).json()).data.email as { id: string; save_version: number };
+  const edit = async (ops: unknown[]) => { const r = await p.request.patch(`/api/v1/emails/${made.id}/content`, { ...send, data: { save_version: (await get(`/emails/${made.id}`)).save_version, ops } }); expect(r.status()).toBe(200); return (await get(`/emails/${made.id}`)).doc.modules as { id: number; key: string }[]; };
+  const id = (await edit([{ op: 'add_module', key: 'quick_note' }])).find((m) => m.key === 'quick_note')!.id, long = 'A longer note that a tighter version has no room for'; await edit([{ op: 'update_element', moduleId: id, elementId: 1, patch: { content: [{ type: 'paragraph', runs: [{ text: long }] }] } }]); await publish(20);
+  await p.goto(`/emails/${made.id}`); await p.getByRole('complementary', { name: 'Sections' }).getByRole('button', { name: /^Quick note/ }).click(); const side = p.getByRole('complementary', { name: 'Details' }); await side.getByRole('button', { name: 'See what changes' }).click();
+  await expect(side.getByText('v2 doesn’t allow this, so its own copy goes in')).toBeVisible(); await expect(side.locator('q')).toHaveText(long); await side.getByRole('button', { name: 'Update to v2' }).click();
+  await expect(p.getByText('Quick note now uses v2, with its own copy where yours didn’t fit.').first()).toBeVisible(); await expect(p.getByText(/^Not saved/)).toHaveCount(0); expect(JSON.stringify((await get(`/emails/${made.id}`)).doc)).not.toContain(long);
+  await p.request.patch(`/api/v1/emails/${made.id}`, { ...send, data: { archived: true } });
+});
 test('saving one part of the sign-in settings keeps unsaved work in another', async ({ as }) => {
   const a = await as('admin'); await a.goto('/admin/sign-in'); await a.getByRole('button', { name: 'Add group' }).click(); const last = a.getByLabel('Group name or ID').last(); await last.fill('Interns');
   const domains = a.getByRole('textbox', { name: 'Domains' }); await domains.fill('acme.example, acme.test'); await a.getByRole('button', { name: 'Save domains' }).click(); await expect(a.getByText('Domains saved.')).toBeVisible(); await expect(last).toHaveValue('Interns');
@@ -37,7 +75,7 @@ test('guidelines become rules only after an admin picks and saves them', async (
   await p.getByRole('button', { name: 'Discard' }).click(); await expect(p.getByText('No changes')).toBeVisible();
 });
 test('rule insights show what was stopped, and marketers cannot open them', async ({ as }) => {
-  const m = await as('marketer'), mail = ((await (await m.request.get('/api/v1/emails?page_size=50')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Year-end planning review')!, e = (await (await m.request.get(`/api/v1/emails/${mail.id}`)).json()).data as { save_version: number };
+  const m = await as('marketer'), mail = ((await (await m.request.get('/api/v1/emails?q=Year-end%20planning%20review')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Year-end planning review')!, e = (await (await m.request.get(`/api/v1/emails/${mail.id}`)).json()).data as { save_version: number };
   const r = await m.request.patch(`/api/v1/emails/${mail.id}/content`, { headers: { origin: WEB }, data: { save_version: e.save_version, ops: [{ op: 'update_settings', subject: 'Guaranteed returns for you' }] } }); expect(r.status()).toBe(403);
   const b = await as('brand'); await b.goto('/admin/insights'); await expect(b.getByRole('heading', { name: 'Words you never use' })).toBeVisible(); await b.getByText('Latest examples').first().click(); await clean(b); await b.setViewportSize({ width: 390, height: 844 }); await clean(b);
   expect((await m.request.get('/api/v1/insights/rules')).status()).toBe(403);

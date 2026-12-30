@@ -1,11 +1,19 @@
+import { PLATFORM_CODE, TAG } from '@galley/ast';
 import type { Dialect } from './dialects.js';
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** Copy that happens to contain a platform's own script syntax must reach the inbox as text, never run. */
-const defuse = (s: string) => s.replace(/\{(?=[{%$#])/g, '&#123;').replace(/%(?=%)|(?<=%)%/g, '&#37;').replace(/%(?=recipient\b|(?:\w+_)?unsubscribe_)/g, '&#37;').replace(/\$(?=[{!a-zA-Z])/g, '&#36;').replace(/#(?=(?:set|if|else|elseif|end|foreach|include|parse|evaluate|macro|define|stop)\b)/g, '&#35;');
+const defuse = (s: string) => s.replace(PLATFORM_CODE, (c) => `&#${c.charCodeAt(0)};`);
+/** The same for a text part, which has no entities: an invisible break stops the code being read as code. Addresses are encoded instead, so they still work. */
+export const defusePlain = (s: string) => s.split(/(https?:\/\/\S+)/).map((x, i) => (i % 2 ? x.replace(PLATFORM_CODE, (c) => (c === '#' ? c : encodeURIComponent(c))) : x.replace(PLATFORM_CODE, '$&\u200B').replace(/<(?=\/?[#%@])/g, '<\u200B'))).join('');
+/** A picture address for CSS, Outlook's drawing code and HTML attributes alike. Nothing in it can end the value it sits in, or run on a platform. */
+export const pictureUrl = (url: string) => defuse(esc(url.replace(/[\s\p{Cc}"'()\\;<>]/gu, (ch) => (/['()]/.test(ch) ? `%${ch.charCodeAt(0).toString(16)}` : encodeURIComponent(ch)))));
+/** An address for an HTML attribute. It stays exactly as it is, except that no platform runs anything in it. */
+export const srcUrl = (url: string) => defuse(esc(url));
+/** A list of fonts for CSS. Only what a font's name can hold is kept, so nothing in it can end the rule, the attribute or the style block it sits in. */
+export const fontList = (s: string) => s.replace(/"/g, "'").replace(/[^\p{L}\p{N} ,'._-]/gu, '').trim() || 'sans-serif';
 
-/** Canonical personalization tag: {{first_name|there}}. The part after the bar is the fallback. */
-export const TAG = /\{\{\s*([A-Za-z_][\w.]*)\s*(?:\|\s*([^{}]*?)\s*)?\}\}/g;
+export { TAG };
 export const PREVIEW_SAMPLE: Record<string, string> = { first_name: 'Jordan', last_name: 'Rivera', advisor_name: 'Sam Okafor', city: 'Boston' };
 
 /** Escapes copy and converts canonical tags for the target. Without a dialect, shows sample values. */

@@ -23,7 +23,7 @@ let figma: FakeFigma;
 /** Runs the real built bundle, not the source, the way Figma would. */
 async function send(m: object): Promise<ToUi[]> { const from = figma.sent.length; figma.ui.onmessage(m); await new Promise((r) => setTimeout(r, 5)); return figma.sent.slice(from) as unknown as ToUi[]; }
 function boot(fonts?: ConstructorParameters<typeof FakeFigma>[0]) { figma = new FakeFigma(fonts); vm.runInNewContext(dist('code.js'), { figma, __html__: '', console }); }
-const insert = (modules: Def[], images: Record<string, Uint8Array> = { 'https://cdn.acme.example/a.png': new Uint8Array([1]) }) => send({ type: 'insert', libraryId: 'lib', modules, fonts: brand.fonts, images, palette: brand.palette.map((c) => c.hex) });
+const insert = (modules: Def[], images: Record<string, Uint8Array> = { 'https://cdn.acme.example/a.png': new Uint8Array([1]) }) => send({ type: 'insert', libraryId: 'lib', modules, fonts: brand.fonts, images, palette: brand.palette.map((c) => c.hex), spacing: brand.spacing });
 async function read(): Promise<{ reading: Reading; checks: Declined[] }> { const m = (await send({ type: 'read' })).find((x) => x.type === 'reading' || x.type === 'error'); if (m?.type !== 'reading') throw new Error(m?.type === 'error' ? m.message : 'no reply'); return m; }
 const element = (id: number, module = 0) => figma.currentPage.findAll((n) => n.getPluginData('galley') === 'module')[module]!.find((n) => n.getPluginData('galley') === 'element' && n.getPluginData('id') === String(id));
 const part = (id: number, role: string) => element(id).find((n) => n.getPluginData('role') === role);
@@ -187,5 +187,204 @@ describe('component to module', () => {
     expect(componentToModule(frame('COMPONENT', 'NONE', 1) as never)).toEqual({ error: 'The component needs horizontal or vertical auto layout.' });
     const b = frame('FRAME', 'HORIZONTAL', 100, await words('Go')); b.fills = navy; b.height = 40;
     expect(componentToModule(frame('COMPONENT', 'VERTICAL', 600, b) as never)).toMatchObject({ notices: [{ level: 'blocked' }] });
+  });
+  it('converts an empty transparent frame into a spacer element', async () => {
+    const gap = frame('FRAME', 'VERTICAL', 600); gap.height = 16;
+    const root = frame('COMPONENT', 'VERTICAL', 600, await words('Headline', 28), gap, await words('Body copy', 16)); root.name = 'Spaced block';
+    const r = componentToModule(root as never);
+    if ('error' in r) throw new Error(r.error);
+    const def = ModuleDef.parse(r.module);
+    expect(def.rows.map((x) => x.columns[0]!.elements.map((e) => (e.type === 'spacer' ? `spacer:${e.height}` : e.type)))).toEqual([['text'], ['spacer:16'], ['text']]);
+  });
+});
+
+describe('v2 elements: spacer, social, callout, video', () => {
+  const gold = [{ type: 'SOLID', color: { r: 201 / 255, g: 162 / 255, b: 39 / 255 } }];
+  const v2Module: Def = {
+    key: 'v2_showcase', name: 'V2 Showcase', category: 'body', rationale: 'Showcases v2 elements', role: 'content', channels: ['email'], version: 1, updatePolicy: 'optional', style: { background: '#FFFFFF' }, variations: [],
+    rows: [{ columns: [{ width: 100, elements: [
+      { ...el, id: 10, type: 'spacer', name: 'Section gap', height: 16 },
+      { ...el, id: 11, type: 'social', name: 'Follow us', links: [
+        { network: 'linkedin', url: 'https://www.linkedin.com/company/acme', label: 'LinkedIn' },
+        { network: 'x', url: 'https://x.com/acme' },
+      ], style: { align: 'center', color: '#0B2545', iconSize: 24 }, guardrails: { maxChars: 24 } },
+      { ...el, id: 12, type: 'callout', name: 'Key metric', eyebrow: 'Q4 Highlight', metric: '99.4%', body: 'Client retention across wealth accounts.', style: { background: '#FFFFFF', accentColor: '#C9A227', color: '#0B2545', fontSize: 15, radius: 8 }, guardrails: { maxChars: 80 } },
+      { ...el, id: 13, type: 'video', name: 'Outlook briefing', thumbnailSrc: 'https://cdn.acme.example/thumb.png', videoUrl: 'https://www.acme.example/watch', alt: 'Advisor presenting the Q4 outlook', playLabel: 'Watch briefing', width: 536, height: 300, style: { align: 'center', radius: 6, buttonColor: '#0B2545' }, guardrails: { requireAlt: true, maxChars: 40 } },
+    ] }] }],
+  };
+  const v2Ctx = { ...ctx, modules: [...ctx.modules, v2Module] };
+  const makeV2Doc = (): Doc => ({
+    ...makeDoc(),
+    modules: [
+      { id: 1, key: v2Module.key, version: v2Module.version, name: v2Module.name, role: v2Module.role, style: v2Module.style, rows: structuredClone(v2Module.rows) },
+      makeDoc().modules[1]!,
+    ],
+  });
+
+  it('pull: inserts all four v2 elements cleanly and emits zero patches when untouched', async () => {
+    const out = await insert([v2Module], { 'https://cdn.acme.example/thumb.png': new Uint8Array([1, 2]) });
+    expect(out).toEqual([{ type: 'inserted', count: 1, notices: [] }]);
+    // Spacer is transparent with exact height
+    const sp = part(10, 'spacer');
+    expect(sp.type).toBe('FRAME'); expect(sp.fills).toEqual([]); expect(sp.height).toBe(16);
+    // Social is a horizontal row of labeled link nodes
+    const socialRow = part(11, 'social');
+    expect(socialRow.layoutMode).toBe('HORIZONTAL');
+    expect(socialRow.children!.map((c) => [c.getPluginData('role'), c.characters])).toEqual([['social.0', 'LinkedIn'], ['social.1', 'X']]);
+    // Callout has card, accent bar, eyebrow, metric, body
+    expect(part(12, 'callout').type).toBe('FRAME');
+    expect(part(12, 'accent').width).toBe(4);
+    expect([part(12, 'eyebrow').characters, part(12, 'metric').characters, part(12, 'body').characters]).toEqual(['Q4 Highlight', '99.4%', 'Client retention across wealth accounts.']);
+    // Video has thumbnail image + play overlay bar
+    expect(part(13, 'image').width).toBe(536);
+    expect(part(13, 'playLabel').characters).toBe('Watch briefing');
+    const { reading, checks } = await read();
+    expect(patches(reading)).toEqual([]); expect(checks).toEqual([]); expect(reading.images).toEqual([]); expect(reading.notices).toEqual([]);
+  });
+
+  it('spacer: validates resized height against Brand Book spacing scale in precheck and policy engine', async () => {
+    await insert([v2Module], { 'https://cdn.acme.example/thumb.png': new Uint8Array([1, 2]) });
+    const sp = part(10, 'spacer');
+    // Valid Brand Book spacing value (8 is in brand.spacing [8, 16])
+    sp.resize(536, 8);
+    let r = await read();
+    expect(patches(r.reading)).toEqual([{ id: 10, patch: { height: 8 } }]);
+    expect(r.checks).toEqual([]);
+    const okOps = patches(r.reading).map(({ id, patch }): Op => ({ op: 'update_element', moduleId: 1, elementId: id, patch: ElementPatch.parse(patch) }));
+    const applied = applyOps(makeV2Doc(), okOps, v2Ctx);
+    expect(applied.declined).toEqual([]);
+    expect(findElement(applied.doc.modules[0]!, 10)).toMatchObject({ type: 'spacer', height: 8 });
+
+    // Off-scale spacing value (20 is not in [8, 16]) -> flagged in precheck AND declined by policy engine
+    sp.resize(536, 20);
+    r = await read();
+    expect(patches(r.reading)).toEqual([{ id: 10, patch: { height: 20 } }]);
+    expect(r.checks).toEqual([expect.objectContaining({ rule: 'spacing', path: 'modules.0.elements.10.height', attempted: 20, allowed: [8, 16] })]);
+    const badOps = patches(r.reading).map(({ id, patch }): Op => ({ op: 'update_element', moduleId: 1, elementId: id, patch: ElementPatch.parse(patch) }));
+    const rejected = applyOps(makeV2Doc(), badOps, v2Ctx);
+    expect(rejected.declined).toEqual([expect.objectContaining({ rule: 'spacing', attempted: 20 })]);
+  });
+
+  it('social: edits labels, URLs, color and link removal through precheck and policy engine', async () => {
+    await insert([v2Module], { 'https://cdn.acme.example/thumb.png': new Uint8Array([1, 2]) });
+    const li = part(11, 'social.0'), x = part(11, 'social.1');
+    li.characters = 'Acme on LinkedIn';
+    li.setRangeHyperlink(0, li.characters.length, { type: 'URL', value: 'https://www.linkedin.com/company/acme-wealth' });
+    x.characters = 'Follow on X';
+    li.setRangeFills(0, li.characters.length, gold);
+    x.setRangeFills(0, x.characters.length, gold);
+    const { reading, checks } = await read();
+    expect(checks).toEqual([]);
+    expect(patches(reading)).toEqual([{
+      id: 11,
+      patch: {
+        links: [
+          { network: 'linkedin', url: 'https://www.linkedin.com/company/acme-wealth', label: 'Acme on LinkedIn' },
+          { network: 'x', url: 'https://x.com/acme', label: 'Follow on X' },
+        ],
+        style: { color: '#C9A227' },
+      },
+    }]);
+    const ops = patches(reading).map(({ id, patch }): Op => ({ op: 'update_element', moduleId: 1, elementId: id, patch: ElementPatch.parse(patch) }));
+    const applied = applyOps(makeV2Doc(), ops, v2Ctx);
+    expect(applied.declined).toEqual([]);
+    expect(findElement(applied.doc.modules[0]!, 11)).toMatchObject({ style: { color: '#C9A227' }, links: [expect.objectContaining({ label: 'Acme on LinkedIn' }), expect.objectContaining({ label: 'Follow on X' })] });
+
+    // Off-palette color is caught by precheck
+    li.setRangeFills(0, li.characters.length, red);
+    x.setRangeFills(0, x.characters.length, red);
+    const bad = await read();
+    expect(bad.checks).toEqual([expect.objectContaining({ rule: 'off-palette', path: 'modules.0.elements.11.style.color' })]);
+  });
+
+  it('callout: edits eyebrow, metric, body, accent bar and card styling with guardrail checks', async () => {
+    await insert([v2Module], { 'https://cdn.acme.example/thumb.png': new Uint8Array([1, 2]) });
+    part(12, 'eyebrow').characters = 'Annual Report';
+    part(12, 'metric').characters = '$4.2B';
+    part(12, 'body').characters = 'Assets advised with disciplined governance.';
+    part(12, 'accent').fills = navy;
+    part(12, 'callout').cornerRadius = 12;
+    const { reading, checks } = await read();
+    expect(checks).toEqual([]);
+    expect(patches(reading)).toEqual([{
+      id: 12,
+      patch: { eyebrow: 'Annual Report', metric: '$4.2B', body: 'Assets advised with disciplined governance.', style: { accentColor: '#0B2545', radius: 12 } },
+    }]);
+    const ops = patches(reading).map(({ id, patch }): Op => ({ op: 'update_element', moduleId: 1, elementId: id, patch: ElementPatch.parse(patch) }));
+    const applied = applyOps(makeV2Doc(), ops, v2Ctx);
+    expect(applied.declined).toEqual([]);
+    expect(findElement(applied.doc.modules[0]!, 12)).toMatchObject({ eyebrow: 'Annual Report', metric: '$4.2B', style: { accentColor: '#0B2545', radius: 12 } });
+
+    // Off-palette accentColor and over-limit body are caught by precheck and policy engine
+    part(12, 'accent').fills = red;
+    part(12, 'body').characters = 'a'.repeat(95);
+    const bad = await read();
+    expect(bad.checks.map((c) => c.rule).sort()).toEqual(['max-chars', 'off-palette']);
+    const badOps = patches(bad.reading).map(({ id, patch }): Op => ({ op: 'update_element', moduleId: 1, elementId: id, patch: ElementPatch.parse(patch) }));
+    expect(applyOps(makeV2Doc(), badOps, v2Ctx).declined.map((d) => d.rule).sort()).toEqual(['max-chars', 'off-palette']);
+  });
+
+  it('video: edits play label, URL, button color, swapped thumbnail with field thumbnailSrc and alt text', async () => {
+    await insert([v2Module], { 'https://cdn.acme.example/thumb.png': new Uint8Array([1, 2]) });
+    const thumb = part(13, 'image'), play = part(13, 'play'), playLbl = part(13, 'playLabel');
+    playLbl.characters = 'Watch 2-min overview';
+    playLbl.setRangeHyperlink(0, playLbl.characters.length, { type: 'URL', value: 'https://www.acme.example/overview' });
+    play.fills = gold;
+    thumb.fills = [{ type: 'IMAGE', imageHash: 'newThumb', scaleMode: 'FILL' }];
+    thumb.resize(500, 280);
+    const first = await read();
+    expect(first.checks).toEqual([]);
+    expect(first.reading.images).toEqual([expect.objectContaining({ order: 0, elementId: 13, field: 'thumbnailSrc', bytes: new Uint8Array([1, 2, 3]) })]);
+    expect(first.reading.notices[0]!.message).toContain('alternative text did not');
+
+    await send({ type: 'set-alt', node: thumb.id, alt: 'Portfolio strategist presenting annual overview' });
+    const second = await read();
+    expect(second.reading.notices).toEqual([]);
+    expect(patches(second.reading)).toEqual([{
+      id: 13,
+      patch: {
+        width: 500,
+        height: 280,
+        alt: 'Portfolio strategist presenting annual overview',
+        playLabel: 'Watch 2-min overview',
+        videoUrl: 'https://www.acme.example/overview',
+        style: { buttonColor: '#C9A227' },
+      },
+    }]);
+    // Simulate upload writing thumbnailSrc onto the patch and applying through the real policy engine
+    const patchWithThumb = { ...patches(second.reading)[0]!.patch, thumbnailSrc: 'asset:thumb_new' };
+    const applied = applyOps(makeV2Doc(), [{ op: 'update_element', moduleId: 1, elementId: 13, patch: ElementPatch.parse(patchWithThumb) }], v2Ctx);
+    expect(applied.declined).toEqual([]);
+    expect(findElement(applied.doc.modules[0]!, 13)).toMatchObject({
+      thumbnailSrc: 'asset:thumb_new',
+      videoUrl: 'https://www.acme.example/overview',
+      playLabel: 'Watch 2-min overview',
+      alt: 'Portfolio strategist presenting annual overview',
+      style: { buttonColor: '#C9A227' },
+    });
+
+    // Off-palette play button color is flagged by precheck
+    play.fills = red;
+    expect((await read()).checks).toEqual([expect.objectContaining({ rule: 'off-palette', path: 'modules.0.elements.13.style.buttonColor' })]);
+  });
+
+  it('locked v2 elements restore cleanly without exporting edits', async () => {
+    const lockedV2: Def = {
+      ...v2Module,
+      key: 'v2_locked',
+      rows: [{ columns: [{ width: 100, elements: [
+        { ...el, id: 20, type: 'spacer', name: 'Fixed gap', height: 16, guardrails: { locked: true } },
+        { ...el, id: 21, type: 'video', name: 'Fixed video', thumbnailSrc: 'https://cdn.acme.example/thumb.png', videoUrl: 'https://www.acme.example/watch', alt: 'Locked briefing', width: 536, height: 300, style: {}, guardrails: { locked: true } },
+      ] }] }],
+    };
+    await insert([lockedV2], { 'https://cdn.acme.example/thumb.png': new Uint8Array([1, 2]) });
+    part(20, 'spacer').resize(536, 48);
+    part(21, 'playLabel').characters = 'Tampered';
+    const { reading } = await read();
+    expect(patches(reading)).toEqual([]);
+    expect(reading.notices).toHaveLength(2);
+    expect(reading.notices.every((n) => n.level === 'blocked')).toBe(true);
+    expect(part(20, 'spacer').height).toBe(16);
+    expect(part(21, 'playLabel').characters).toBe('Watch video');
   });
 });

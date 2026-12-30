@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { PERSON_FIELDS, personFieldsIn, type Doc, type PersonField, type SignaturePerson } from '@galley/ast';
+import { PERSON_FIELDS, personFieldsIn, type Doc, type EventBadge, type PersonField, type SignaturePerson } from '@galley/ast';
 import { GMAIL_SIGNATURE_CHARS, GalleyError, authorize, type Actor } from '@galley/governance';
-import { renderSignature, signaturePage, type RenderOptions, type Signature } from '@galley/compiler';
+import { renderSignature, renderSignatureForContext, renderVcard, safeLink, signaturePage, type RenderOptions, type Signature } from '@galley/compiler';
 import type { Deps } from '../deps.js';
 import { t, type Db, type Tx } from '../db/index.js';
 import type { RuleMatch } from '../db/signatures.js';
@@ -15,13 +15,39 @@ import { currentReview, type ReviewService } from './reviews.js';
 export type Rule = typeof t.signatureRules.$inferSelect;
 export type Release = typeof t.signatureReleases.$inferSelect;
 export const today = () => new Date().toISOString().slice(0, 10);
+/** What a mail reader gets where there is no banner to show. */
+export const TRANSPARENT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=', 'base64');
+/** The whole signature, or what a reply or mail to colleagues carries. */
+export const SIGNATURE_VERSIONS = ['full', 'reply', 'inside', 'reply_inside'] as const;
+export type SignatureVersion = (typeof SIGNATURE_VERSIONS)[number];
 /** Details many people do not have, so doing without them is not a mistake. */
-const OPTIONAL = new Set<PersonField>(['pronouns', 'mobile', 'booking', 'linkedin', 'photo']);
+const OPTIONAL = new Set<PersonField>(['pronouns', 'mobile', 'booking', 'linkedin', 'photo', 'credentials', 'license', 'calendarLabel', 'website', 'twitter', 'github']);
 export const missingFor = (doc: Doc, p: Person): PersonField[] => personFieldsIn(doc).filter((f) => !OPTIONAL.has(f) && !p.facts[f]);
-export const asSigner = (p: Person): SignaturePerson => ({ ...p.facts, ...(p.country ? { country: p.country } : {}) });
+export const asSigner = (p: Person): SignaturePerson => ({
+  ...p.facts,
+  ...(p.country ? { country: p.country } : {}),
+  ...(p.eventBadge ? { eventBadge: p.eventBadge } : {}),
+});
 /** Rules are read from the top and the first match wins. */
 export const ruleFor = (rules: Rule[], p: Person) => (p.left ? undefined : rules.find((r) => matches(r.match, p)));
 export const releaseOptions = (r: Release, apiUrl: string): Omit<RenderOptions, 'dialect'> => ({ brand: r.brand, library: r.library, resolveAsset: (s) => (s.startsWith('asset:') ? `${apiUrl}/a/${s.slice(6)}` : s) });
+
+/** Builds a compact vCard payload guaranteed to fit within QR v10 byte mode (271 UTF-8 bytes). */
+export function qrPayloadFor(person: SignaturePerson, company?: string): string {
+  const MAX_BYTES = 271;
+  const attempts: (() => string)[] = [
+    () => renderVcard({ name: person.name, title: person.title, company, email: person.email, phone: person.phone, mobile: person.mobile, booking: person.booking }),
+    () => renderVcard({ name: person.name, title: person.title, company, email: person.email, phone: person.phone || person.mobile }),
+    () => renderVcard({ name: person.name, email: person.email, phone: person.phone || person.mobile }),
+    () => renderVcard({ name: person.name, email: person.email }),
+    () => (person.booking && safeLink(person.booking)) || (person.email ? `mailto:${person.email}` : (person.name ?? 'contact')),
+  ];
+  for (const build of attempts) {
+    const payload = build();
+    if (payload && Buffer.byteLength(payload, 'utf8') <= MAX_BYTES) return payload;
+  }
+  return (person.email ? `mailto:${person.email}` : 'contact').slice(0, 120);
+}
 
 export interface Placed { row: EmployeeRow; person: Person; rule: Rule | undefined; email: EmailRow | undefined; missing: PersonField[] }
 
@@ -54,13 +80,13 @@ export class SignatureService {
 
   // ---------- Looking ----------
   /** The working draft filled in for real people, a page at a time. Everything is rendered up front so the screen can flip through them without waiting. */
-  async preview(actor: Actor, emailId: string, q: { q?: string; ids?: string[]; limit: number; offset: number; day: string }) {
+  async preview(actor: Actor, emailId: string, q: { q?: string; ids?: string[]; limit: number; offset: number; day: string; version?: SignatureVersion }) {
     authorize(actor, 'signature.preview');
     const row = await loadEmail(this.d.db, actor, emailId); if (row.channel !== 'signature') throw new GalleyError('VALIDATION', 'That is not a signature.');
     const lib = await loadLibrary(this.d.db, actor, row.libraryId), opt = renderOptions(lib, this.d.env.API_URL, true), bare = renderOptions(lib, this.d.env.API_URL, false), placed = (await this.place(this.d.db, actor.tenantId, q.ids)).filter((x) => !x.person.left);
     // People this design is meant for come first.
     const mine = [...placed.filter((x) => x.email?.id === emailId), ...placed.filter((x) => x.email?.id !== emailId)], term = q.q?.trim().toLowerCase(), found = term ? mine.filter((x) => [x.person.facts.name, x.person.facts.title, x.person.facts.department, x.person.facts.office].some((v) => v?.toLowerCase().includes(term))) : mine;
-    return { total: found.length, save_version: row.saveVersion, people: found.slice(q.offset, q.offset + q.limit).map(({ person, email }) => { const s = renderSignature(row.doc, asSigner(person), q.day, opt); return { id: person.id, name: person.facts.name || person.email, title: person.facts.title ?? '', office: person.facts.office ?? '', country: person.country, assigned: email?.id === emailId, missing: missingFor(row.doc, person), without: personFieldsIn(row.doc).filter((f) => !person.facts[f]), html: signaturePage(row.doc, s), text: s.text, /** As it would be sent, without the marks the editor needs. */ chars: renderSignature(row.doc, asSigner(person), q.day, bare).html.length }; }) };
+    return { total: found.length, save_version: row.saveVersion, people: found.slice(q.offset, q.offset + q.limit).map(({ person, email }) => { const v = q.version ?? 'full', s = v === 'full' ? renderSignature(row.doc, asSigner(person), q.day, opt) : /* Parts that may not be in the design itself, so nothing on this page can be picked and edited. */ renderSignatureForContext(row.doc, asSigner(person), q.day, { ...bare, mode: v === 'inside' ? 'full' : 'compact', internal: v !== 'reply' }); return { id: person.id, name: person.facts.name || person.email, title: person.facts.title ?? '', office: person.facts.office ?? '', country: person.country, assigned: email?.id === emailId, missing: missingFor(row.doc, person), without: personFieldsIn(row.doc).filter((f) => !person.facts[f]), html: signaturePage(row.doc, s), text: s.text, /** As it would be sent, without the marks the editor needs. */ chars: renderSignature(row.doc, asSigner(person), q.day, bare).html.length }; }) };
   }
   /** One finished signature to copy or download. Only an approved design leaves Galley. */
   async copyFor(actor: Actor, employeeId: string): Promise<Signature & { name: string; missing: PersonField[] }> {
@@ -72,6 +98,16 @@ export class SignatureService {
       await audit(tx, actor, 'signature.copied', { type: 'person', id: employeeId }, { signature: x.email.id, contentHash: release.contentHash });
       return { ...s, name: x.person.facts.name || x.person.email, missing: missingFor(release.doc, x.person) };
     });
+  }
+  /** Active and upcoming admin-approved event badges available on this person's assigned signature. */
+  async availableBadgesFor(tenantId: string, employeeId: string): Promise<EventBadge[]> {
+    const [x] = await this.place(this.d.db, tenantId, [employeeId]);
+    if (!x?.email || x.person.left) return [];
+    const release = await this.latest(this.d.db, x.email.id);
+    const doc = x.email.status === 'approved' || x.email.status === 'deployed' ? x.email.doc : release?.doc;
+    if (!doc) return [];
+    const day = today();
+    return (doc.signatureMeta?.eventBadges ?? []).filter((b) => !b.to || b.to >= day);
   }
   /** What someone sees on their own page: the newest released design for them. A draft is never shown there. */
   async ownFor(tenantId: string, employeeId: string): Promise<(Signature & { missing: PersonField[] }) | null> {

@@ -119,6 +119,8 @@ describe('suggesting edits', () => {
     expect((await run('Remove the hero'))[0]).toEqual(['Hero: ']);
     const [none, why] = await run('Write a haiku about the sea'); expect(none).toEqual([]); expect(why[0]).toContain('could not follow "Write a haiku'); expect(await run('Write a haiku about the sea')).toEqual([none, why]);
     expect(shorten('Meet with your advisor to review your goals and decide what to adjust.', 45)).toBe('Meet with your advisor to review your goals.');
+    // "Make it shorter" has no limit to meet, so a sentence that can't lose a clause stays whole.
+    const whole = 'High Net Worth clients meet with their dedicated advisor and an estate specialist.'; expect([shorten(whole, 52), shorten(whole, 52, true), shorten('Meet your advisor, who knows your goals and your plan.', 34, true)]).toEqual(['High Net Worth clients meet.', whole, 'Meet your advisor, who knows your goals and your plan.']);
   });
 });
 

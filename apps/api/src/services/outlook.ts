@@ -2,19 +2,21 @@ import { createHash } from 'node:crypto';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { createRemoteJWKSet, decodeJwt, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { GalleyError, authorize, type Actor } from '@galley/governance';
-import { renderSignature, type Signature } from '@galley/compiler';
 import { SANDBOX_ENTRA } from '@galley/connectors';
 import type { Deps } from '../deps.js';
 import { t } from '../db/index.js';
 import { audit } from './audit.js';
+import { signatureToSend, type SentSignature } from './banners.js';
 import { settingsOf } from './employees.js';
 import { clientName, outlookScript, signInLibrary } from './outlook-script.js';
 import { OUTLOOK_MAX_CHARS, isSandboxOutlook, outlookService } from './rollouts.js';
-import { asSigner, localImages, localRefusal, releaseOptions, today, type SignatureService } from './signatures.js';
+import { localImages, localRefusal, type SignatureService } from './signatures.js';
 
 const GUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const x = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const refused = () => new GalleyError('UNAUTHENTICATED', 'Outlook could not prove who is asking.');
+
+export interface OutlookAsk { client?: string | undefined; /** A reply or a forward. */ reply?: boolean | undefined; from?: string | undefined }
 
 export class OutlookService {
   private keys = new Map<string, JWTVerifyGetKey>();
@@ -26,7 +28,7 @@ export class OutlookService {
    * The company comes from the address its own admin deployed, not from the token's IDs, which are public and which another
    * company here could type into its settings.
    */
-  async signatureFor(key: string, token: string, client = ''): Promise<Signature | null> {
+  async signatureFor(key: string, token: string, ask: OutlookAsk = {}): Promise<SentSignature | null> {
     let claims: Record<string, unknown>; try { claims = decodeJwt(token); } catch { throw refused(); }
     const aud = String(claims.aud ?? '').toLowerCase(), tid = String(claims.tid ?? '').toLowerCase(); if (!GUID.test(aud) || !GUID.test(tid)) throw refused();
     const conf = (await this.companies()).find((c) => c.key === key); if (!conf || conf.outlook.clientId !== aud || conf.outlook.directoryId !== tid) throw refused();
@@ -39,9 +41,11 @@ export class OutlookService {
     const { db } = this.d, [p] = await this.signatures.place(db, conf.tenantId, [id]); if (!p || p.person.left) return null;
     // Only what a rollout offered this person. A newer approved design waits for the next rollout, as it does in Gmail.
     const mine = and(eq(t.signatureMailboxes.employeeId, id), eq(t.signatureMailboxes.service, outlookService(conf.outlook))), [row] = await db.select({ r: t.signatureReleases }).from(t.signatureMailboxes).innerJoin(t.signatureReleases, eq(t.signatureReleases.id, t.signatureMailboxes.releaseId)).where(mine); if (!row) return null;
-    const s = renderSignature(row.r.doc, asSigner(p.person), today(), releaseOptions(row.r, this.d.env.API_URL)); if (!s.html || s.html.length > OUTLOOK_MAX_CHARS) return null;
+    // Someone can write from a shared mailbox. Only an address at their own company's domain replaces theirs.
+    const from = (ask.from ?? '').trim().toLowerCase(), shared = /^[^\s@<>"]+@[^\s@<>"]+$/.test(from) && from.split('@')[1] === p.row.email.split('@')[1];
+    const s = await signatureToSend(this.d, db, row.r, p.person, { reply: !!ask.reply, ...(shared ? { email: from } : {}) }); if (!s.html || s.html.length > OUTLOOK_MAX_CHARS) return null;
     // Kept on the row and not in the audit log, which would otherwise grow with every message anyone writes.
-    await db.update(t.signatureMailboxes).set({ fetchedAt: new Date(), fetchedReleaseId: row.r.id, fetchedWith: clientName(client) }).where(mine);
+    await db.update(t.signatureMailboxes).set({ fetchedAt: new Date(), fetchedReleaseId: row.r.id, fetchedWith: clientName(ask.client ?? '') }).where(mine);
     return s;
   }
   /**
@@ -70,7 +74,7 @@ export class OutlookService {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="MailApp">
   <Id>${id}</Id>
-  <Version>1.0.0.0</Version>
+  <Version>1.1.0.0</Version>
   <ProviderName>Galley</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Company signature"/>
@@ -92,7 +96,11 @@ export class OutlookService {
           <Runtimes><Runtime resid="Run.Page"><Override type="javascript" resid="Run.Script"/></Runtime></Runtimes>
           <DesktopFormFactor>
             <ExtensionPoint xsi:type="LaunchEvent">
-              <LaunchEvents><LaunchEvent Type="OnNewMessageCompose" FunctionName="onNewMessage"/></LaunchEvents>
+              <LaunchEvents>
+                <LaunchEvent Type="OnNewMessageCompose" FunctionName="onNewMessage"/>
+                <LaunchEvent Type="OnMessageRecipientsChanged" FunctionName="onRecipientsChanged"/>
+                <LaunchEvent Type="OnMessageFromChanged" FunctionName="onFromChanged"/>
+              </LaunchEvents>
               <SourceLocation resid="Run.Page"/>
             </ExtensionPoint>
           </DesktopFormFactor>
@@ -114,14 +122,14 @@ export class OutlookService {
 </OfficeApp>
 `;
   }
-  /** The script one company's add-in runs. Its IDs are inside, because classic Outlook has nowhere else to read them from. */
-  async script(key: string): Promise<string> { const c = await this.byKey(key); return outlookScript({ address: this.address(key), host: new URL(this.d.env.API_URL).host, ...c }, await signInLibrary().catch(() => '')); }
-  async page(key: string): Promise<string> { await this.byKey(key); return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Company signature</title><script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script><script src="${x(this.address(key))}/run.js"></script></head><body><p>This page adds your company signature to messages. There is nothing to do here.</p></body></html>`; }
+  /** The script one company's add-in runs. Its IDs are inside, because classic Outlook has nowhere else to read them from. Anyone can open it, so it holds nothing else about the company. */
+  async script(key: string): Promise<string> { const c = await this.companyByKey(key); return outlookScript({ address: this.address(key), host: new URL(this.d.env.API_URL).host, ...c.outlook }, await signInLibrary().catch(() => '')); }
+  async page(key: string): Promise<string> { await this.companyByKey(key); return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Company signature</title><script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script><script src="${x(this.address(key))}/run.js"></script></head><body><p>This page adds your company signature to messages. There is nothing to do here.</p></body></html>`; }
   /** Classic Outlook on Windows lets only the scripts listed here sign people in. */
   async allowed(): Promise<string[]> { return (await this.companies()).map((c) => `${this.address(c.key)}/run.js`); }
   address = (key: string) => `${this.d.env.API_URL}/outlook/${key}`;
   /** The add-in's permanent ID for one company, also its address. Never changes, because a changed file needs an admin's consent again. */
   keyOf(tenantId: string): string { const h = createHash('sha256').update(`galley-outlook:${tenantId}:${this.d.env.API_URL}`).digest('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; }
   private async companies() { return (await this.d.db.select().from(t.signatureSettings).where(isNotNull(t.signatureSettings.outlook))).map((s) => ({ ...s, key: this.keyOf(s.tenantId), outlook: s.outlook! })); }
-  private async byKey(key: string) { const c = (await this.companies()).find((x) => x.key === key); if (!c) throw new GalleyError('NOT_FOUND', 'There is no add-in at this address.'); return c.outlook; }
+  private async companyByKey(key: string) { const c = (await this.companies()).find((x) => x.key === key); if (!c) throw new GalleyError('NOT_FOUND', 'There is no add-in at this address.'); return c; }
 }

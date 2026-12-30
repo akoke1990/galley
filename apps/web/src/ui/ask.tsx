@@ -1,12 +1,40 @@
 'use client';
 import { useEffect, useId, useRef, useState } from 'react'; import { elementsOf } from '@/lib/doc'; import { isLocked } from '@/lib/suggest'; import type { Sel } from './builder/canvas'; import { Icon } from './icons'; import { Button, Note } from './kit'; import { Waiting } from './suggest'; import { useSpace } from './workspace';
+
+let queuedPrompt: string | null = null;
+const PREFILL_EVENT = 'galley:prefill-ask';
+
 export const focusAsk = () => { const t = document.getElementById('ask-galley') as HTMLTextAreaElement | null; t?.focus({ preventScroll: true }); return !!t; };
+/** Pre-fills `#ask-galley` with a follow-up prompt (works immediately or as soon as AskBar mounts after closing suggestions). */
+export const prefillAsk = (prompt: string) => {
+  queuedPrompt = prompt;
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<string>(PREFILL_EVENT, { detail: prompt }));
+};
+
 /** One box for changing the page in words. It follows the selection, says what it will and will not touch, and never saves anything itself. */
 export function AskBar({ sel, onClear }: { sel: Sel | null; onClear: () => void }) {
   const { doc, audience, suggest, email } = useSpace(), [text, setText] = useState(''), [here, setHere] = useState(false), [solo, setSolo] = useState<{ at: string; on: boolean } | null>(null), box = useRef<HTMLTextAreaElement>(null), wrap = useRef<HTMLFormElement>(null), hint = useId();
   const mod = doc.modules.find((m) => m.id === sel?.moduleId), el = mod && elementsOf(mod).find((e) => e.id === sel?.elementId), locked = isLocked(mod, sel?.elementId), name = el ? `${mod!.name}, ${(el.name ?? el.type).toLowerCase()}` : mod?.name, busy = !!suggest.asking;
   // Naming the choice makes this box taller. On a small screen that would cover the spot just tapped, so it waits until a double tap would be over.
   const chosen = !!name, [named, setNamed] = useState(chosen); useEffect(() => { const t = setTimeout(() => setNamed(chosen), chosen ? 520 : 0); return () => clearTimeout(t); }, [chosen]);
+  // Apply any refinement prompt handed over from the suggestion ledger.
+  useEffect(() => {
+    const apply = (prompt: string) => {
+      queuedPrompt = null;
+      setText(prompt);
+      setHere(true);
+      requestAnimationFrame(() => {
+        const b = box.current;
+        if (!b) return;
+        b.focus({ preventScroll: true });
+        b.setSelectionRange(prompt.length, prompt.length);
+      });
+    };
+    if (queuedPrompt) apply(queuedPrompt);
+    const onPrefill = (e: Event) => { const d = (e as CustomEvent<string>).detail; if (d) apply(d); };
+    window.addEventListener(PREFILL_EVENT, onPrefill);
+    return () => window.removeEventListener(PREFILL_EVENT, onPrefill);
+  }, []);
   // Someone looking at one audience is usually writing for it, as in the Edit panel.
   const seg = (mod ? [mod] : doc.modules).flatMap((m) => m.dynamic?.set.segments.filter((s) => s.id === audience.selection[m.dynamic!.set.id]) ?? [])[0], key = `${sel?.moduleId}:${sel?.elementId}:${audience.key}`, only = !!seg && (solo?.at === key ? solo.on : !!mod?.dynamic);
   useEffect(() => { const t = box.current; if (!t) return; t.style.height = 'auto'; t.style.height = `${Math.min(140, t.scrollHeight)}px`; }, [text]);

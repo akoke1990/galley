@@ -1,4 +1,4 @@
-import type { Element, ElementPatch, ModuleDef, RichBlock, Run } from '@galley/ast';
+import type { Element, ElementPatch, ModuleDef, RichBlock, Run, SocialNetwork } from '@galley/ast';
 import type { FigmaModuleExport, Notice, PendingImage, Reading } from './types.js';
 
 /**
@@ -32,13 +32,17 @@ type Data = Record<string, string>;
 export interface PlanRun { text: string; bold?: boolean; italic?: boolean; underline?: boolean; color: string; url?: string }
 export type Align = 'left' | 'center' | 'right';
 export type PlanNode =
-  | { k: 'frame'; name: string; data: Data; dir: 'V' | 'H'; width?: number; hug?: boolean; fill?: string; radius?: number; pad?: [number, number, number, number]; gap?: number; align?: Align; locked?: boolean; hidden?: boolean; children: PlanNode[] }
+  | { k: 'frame'; name: string; data: Data; dir: 'V' | 'H'; width?: number; height?: number; hug?: boolean; fill?: string; radius?: number; pad?: [number, number, number, number]; gap?: number; align?: Align; locked?: boolean; hidden?: boolean; children: PlanNode[] }
   | { k: 'text'; name: string; data: Data; runs: PlanRun[]; size: number; lineHeight: number; font: 'heading' | 'body'; align: Align; list?: 'ORDERED' | 'UNORDERED'; hug?: boolean }
   | { k: 'image'; name: string; data: Data; src: string; w: number; h: number; radius: number }
-  | { k: 'rect'; name: string; data: Data; h: number; fill: string };
+  | { k: 'rect'; name: string; data: Data; w?: number; h: number; fill: string; stretchV?: boolean };
 
 export const EMAIL_WIDTH = 600;
 const LINE = '\u2028';
+const SOCIAL_LABELS: Record<SocialNetwork, string> = {
+  linkedin: 'LinkedIn', x: 'X', github: 'GitHub', youtube: 'YouTube',
+  instagram: 'Instagram', facebook: 'Facebook', website: 'Website',
+};
 export const isLight = (hex: string) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.55; };
 /** Links the email platform fills in at send time. Figma can't edit these safely. */
 export const isScripted = (url: string) => /\{\{|\{%|%%|\$\{|~~|<%/.test(url);
@@ -71,6 +75,52 @@ function planParts(el: Element, bg: string, width: number): PlanNode[] {
     case 'button': return [buttonFrame('button', el.label, el.style.background ?? '#1A1A1A', el.style.color ?? '#FFFFFF', el.style.radius ?? 4, el.style.fontSize ?? 16, plainUrl(el.url))];
     case 'image': { const w = Math.min(el.width, width); return [{ k: 'image', name: el.alt || 'Image', data: { ...role('image'), alt: el.alt }, src: el.src, w, h: Math.max(1, Math.round((el.height * w) / el.width)), radius: el.style.radius ?? 0 }]; }
     case 'divider': return [{ k: 'rect', name: 'Divider', data: role('divider'), h: el.style.thickness ?? 1, fill: el.style.color ?? '#D9DEE5' }];
+    case 'spacer': return [{ k: 'frame', name: 'Spacer', data: role('spacer'), dir: 'V', height: el.height, children: [] }];
+    case 'social': {
+      const iconSize = el.style.iconSize ?? 24, fontSize = Math.max(11, Math.min(16, Math.round(iconSize * 0.54)));
+      return [{
+        k: 'frame', name: 'Social links', data: role('social'), dir: 'H', hug: true, gap: 8,
+        children: el.links.map((l, i): PlanNode => {
+          const url = plainUrl(l.url), textVal = l.label?.trim() || SOCIAL_LABELS[l.network];
+          return {
+            k: 'text', name: SOCIAL_LABELS[l.network], data: { role: `social.${i}`, network: l.network },
+            size: fontSize, lineHeight: 1.4, font: 'body', align: 'center', hug: true,
+            runs: [{ text: textVal.replace(/\n/g, LINE), color, bold: true, ...(url ? { url } : {}) }],
+          };
+        }),
+      }];
+    }
+    case 'callout': {
+      const cardBg = el.style.background ?? (isLight(bg) ? '#F4F6F9' : '#1B2838');
+      const fg = el.style.color ?? (isLight(cardBg) ? '#1A1A1A' : '#FFFFFF');
+      const accent = el.style.accentColor ?? '#1D4ED8';
+      const bodySize = el.style.fontSize ?? 15, lh = el.style.lineHeight ?? 1.45, metricSize = Math.max(24, Math.round(bodySize * 2));
+      const align = el.style.align ?? 'left';
+      const copy: PlanNode[] = [
+        ...(el.eyebrow !== undefined ? [{ k: 'text' as const, name: 'Eyebrow', data: role('eyebrow'), size: 12, lineHeight: 1.33, font: 'body' as const, align, runs: [{ text: el.eyebrow.replace(/\n/g, LINE), color: fg, bold: true }] }] : []),
+        { k: 'text', name: 'Metric', data: role('metric'), size: metricSize, lineHeight: 1.15, font: 'heading', align, runs: [{ text: el.metric.replace(/\n/g, LINE), color: fg, bold: true }] },
+        { k: 'text', name: 'Body', data: role('body'), size: bodySize, lineHeight: lh, font: 'body', align, runs: [{ text: el.body.replace(/\n/g, LINE), color: fg }] },
+      ];
+      return [{
+        k: 'frame', name: 'Callout', data: role('callout'), dir: 'H', fill: cardBg, radius: el.style.radius ?? 8, pad: [18, 20, 18, 16], gap: 16,
+        children: [
+          { k: 'rect', name: 'Accent bar', data: role('accent'), w: 4, h: 64, fill: accent, stretchV: true },
+          { k: 'frame', name: 'Content', data: role('group'), dir: 'V', gap: 6, align, children: copy },
+        ],
+      }];
+    }
+    case 'video': {
+      const w = Math.min(el.width, width), h = Math.max(1, Math.round((el.height * w) / el.width));
+      const btnBg = el.style.buttonColor ?? '#1A1A1A', btnFg = isLight(btnBg) ? '#1A1A1A' : '#FFFFFF';
+      const playText = el.playLabel?.trim() || 'Watch video', url = plainUrl(el.videoUrl);
+      return [{
+        k: 'frame', name: 'Video', data: role('video'), dir: 'V', width: w, gap: 0, align: 'center',
+        children: [
+          { k: 'image', name: el.alt || 'Video thumbnail', data: { ...role('image'), alt: el.alt }, src: el.thumbnailSrc, w, h, radius: el.style.radius ?? 0 },
+          { k: 'frame', name: 'Play button', data: role('play'), dir: 'H', fill: btnBg, pad: [10, 16, 10, 16], align: 'center', children: [label(playText, 'playLabel', btnFg, { size: 14, bold: true, hug: true, align: 'center', name: 'Play label', ...(url ? { url } : {}) })] },
+        ],
+      }];
+    }
     case 'table': {
       const row = (cells: string[], r: string, bold: boolean): PlanNode => ({ k: 'frame', name: bold ? 'Header row' : 'Row', data: role('group'), dir: 'H', gap: 12, pad: [6, 0, 6, 0], children: cells.map((c, i) => label(c, `${r}.${i}`, color, { bold, size: el.style.fontSize ?? 14 })) });
       return [label(el.caption, 'caption', color, { bold: true }), row(el.headers, 'header', true), ...el.rows.map((r, i) => row(r, `row.${i}`, false))];
@@ -84,7 +134,7 @@ function planParts(el: Element, bg: string, width: number): PlanNode[] {
 export function planElement(el: Element, bg: string, width: number): PlanNode {
   const align = 'style' in el && 'align' in el.style ? el.style.align : undefined;
   return {
-    k: 'frame', name: `${el.guardrails.locked ? 'Locked: ' : ''}${el.name ?? el.type}`, dir: 'V', gap: el.type === 'text' ? 12 : 4, pad: [0, 0, 16, 0], align: align ?? (el.type === 'image' ? 'center' : 'left'),
+    k: 'frame', name: `${el.guardrails.locked ? 'Locked: ' : ''}${el.name ?? el.type}`, dir: 'V', gap: el.type === 'text' ? 12 : 4, pad: [0, 0, el.type === 'spacer' ? 0 : 16, 0], align: align ?? (el.type === 'image' || el.type === 'video' ? 'center' : 'left'),
     data: { galley: 'element', id: String(el.id), el: JSON.stringify(el), bg, width: String(width) },
     ...(el.guardrails.locked ? { locked: true } : {}), ...(el.visible ? {} : { hidden: true }), children: planParts(el, bg, width),
   };
@@ -105,7 +155,8 @@ export function planModule(def: ModuleDef, libraryId: string): Extract<PlanNode,
 // ---------- Read: layers -> facts ----------
 interface Facts {
   visible: boolean; align?: Align; blocks?: { index: number; content: RichBlock[]; size?: number }[];
-  color?: string; background?: string; size?: number; radius?: number; url?: string; image?: string; w?: number; h?: number; alt?: string; fields?: Record<string, string>;
+  color?: string; background?: string; accentColor?: string; size?: number; radius?: number; url?: string; image?: string; w?: number; h?: number; alt?: string;
+  fields?: Record<string, string>; social?: { index: number; label: string; url?: string }[];
 }
 const obj = (v: unknown): Record<string, unknown> | undefined => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : undefined);
 export function solidHex(fills: unknown): string | undefined {
@@ -156,6 +207,15 @@ function readBlocks(n: NodeLike, base: string, kind: RichBlock | undefined): Ric
 const baseColor = (el: Element, bg: string) => ('style' in el && 'color' in el.style && el.style.color ? el.style.color : isLight(bg) ? '#1A1A1A' : '#FFFFFF');
 /** Layers carrying a role, looking through grouping frames but not into layers Galley didn't create. */
 function parts(n: NodeLike): NodeLike[] { return (n.children ?? []).flatMap((c) => { const r = c.getPluginData('role'); return r === 'group' ? parts(c) : r ? [c] : []; }); }
+/** Finds a descendant with the given role inside Galley-owned layers. */
+function findRole(n: NodeLike, target: string): NodeLike | undefined {
+  for (const c of n.children ?? []) {
+    const r = c.getPluginData('role');
+    if (r === target) return c;
+    if (r) { const hit = findRole(c, target); if (hit) return hit; }
+  }
+  return undefined;
+}
 
 export function readElement(n: NodeLike, el: Element): Facts {
   const all = parts(n), by = (r: string) => all.find((x) => x.getPluginData('role') === r), f: Facts = { visible: n.visible }, bg = n.getPluginData('bg') || '#FFFFFF';
@@ -177,6 +237,49 @@ export function readElement(n: NodeLike, el: Element): Facts {
     }
     case 'image': { const i = by('image'); if (i) { const h = imageHash(i.fills); if (h) f.image = h; f.w = Math.round(i.width); f.h = Math.round(i.height); f.alt = i.getPluginData('alt'); if (typeof i.cornerRadius === 'number') f.radius = Math.round(i.cornerRadius); } break; }
     case 'divider': { const d = by('divider'), c = d && solidHex(d.fills); if (d) { if (c) f.color = c; f.h = Math.round(d.height); } break; }
+    case 'spacer': { const sp = by('spacer'); if (sp) f.h = Math.round(sp.height); break; }
+    case 'social': {
+      const row = by('social'), items = (row?.children ?? []).filter((c) => c.getPluginData('role').startsWith('social.'));
+      f.social = items.map((x) => {
+        const index = Number(x.getPluginData('role').slice(7)), segs = segments(x), url = segs.map(urlOf).find(Boolean);
+        return { index, label: text(x), ...(url ? { url } : {}) };
+      });
+      const colors = new Set(items.map((x) => solidHex(segments(x)[0]?.fills)).filter((c): c is string => Boolean(c)));
+      if (colors.size === 1) f.color = [...colors][0];
+      break;
+    }
+    case 'callout': {
+      const card = by('callout');
+      if (card) {
+        const bgc = solidHex(card.fills); if (bgc) f.background = bgc;
+        if (typeof card.cornerRadius === 'number') f.radius = Math.round(card.cornerRadius);
+        const inner = parts(card), get = (r: string) => inner.find((x) => x.getPluginData('role') === r);
+        const acc = get('accent'), accHex = acc && solidHex(acc.fills); if (accHex) f.accentColor = accHex;
+        const ey = get('eyebrow'), me = get('metric'), bo = get('body'), tx = [ey, me, bo].filter((x): x is NodeLike => Boolean(x));
+        f.fields = { ...(ey ? { eyebrow: text(ey) } : {}), ...(me ? { metric: text(me) } : {}), ...(bo ? { body: text(bo) } : {}) };
+        const colors = new Set(tx.map((x) => solidHex(segments(x)[0]?.fills)).filter((c): c is string => Boolean(c)));
+        if (colors.size === 1) f.color = [...colors][0];
+        const s = bo && size1(bo); if (s) f.size = s;
+        const a = new Set(tx.map((x) => aligned(x.textAlignHorizontal))), [v] = a;
+        if (a.size === 1 && v) f.align = v;
+      }
+      break;
+    }
+    case 'video': {
+      const box = by('video'), inner = box ? parts(box) : all;
+      const img = inner.find((x) => x.getPluginData('role') === 'image'), play = inner.find((x) => x.getPluginData('role') === 'play');
+      const lbl = play?.children?.find((c) => c.getPluginData('role') === 'playLabel');
+      if (img) {
+        const h = imageHash(img.fills); if (h) f.image = h;
+        f.w = Math.round(img.width); f.h = Math.round(img.height); f.alt = img.getPluginData('alt');
+        if (typeof img.cornerRadius === 'number') f.radius = Math.round(img.cornerRadius);
+      }
+      const segs = lbl ? segments(lbl) : [], url = segs.map(urlOf).find(Boolean), bgc = play && solidHex(play.fills);
+      if (lbl) f.fields = { playLabel: text(lbl) };
+      if (url) f.url = url;
+      if (bgc) f.background = bgc;
+      break;
+    }
     case 'form': { const { l } = btn('submit'); if (l) f.fields = { submit: text(l) }; break; }
     default: f.fields = Object.fromEntries(all.filter((x) => x.getPluginData('role') !== 'note').map((x) => [x.getPluginData('role'), text(x)]));
   }
@@ -241,6 +344,54 @@ export function diffElement(el: Element, before: Facts, now: Facts, note: (messa
       if (now.color && now.color !== before.color) style.color = now.color;
       if (now.h && now.h !== before.h) style.thickness = now.h;
       break;
+    case 'spacer':
+      if (now.h !== undefined && now.h !== before.h) patch.height = Math.max(1, now.h);
+      break;
+    case 'social': {
+      const old = before.social ?? [], cur = now.social ?? [];
+      if (!cur.length && old.length) { note('At least one social link is required. The original links were kept.'); }
+      else if (!eq(cur, old)) {
+        const next = cur.flatMap((item) => {
+          const src = el.links[item.index], prev = old.find((o) => o.index === item.index);
+          if (!src) return [];
+          const out = { ...src };
+          if (prev && item.label !== prev.label) out.label = item.label;
+          if (prev && item.url !== prev.url) {
+            if (isScripted(src.url)) note(`${SOCIAL_LABELS[src.network]} uses a link your email platform fills in, so its link can only be changed in Galley.`);
+            else if (item.url) out.url = item.url;
+            else note(`The ${SOCIAL_LABELS[src.network]} link was removed in Figma. The original link was kept.`);
+          }
+          return [out];
+        });
+        if (next.length && !eq(next, el.links)) patch.links = next;
+      }
+      if (now.color && now.color !== before.color) style.color = now.color;
+      break;
+    }
+    case 'callout': {
+      const ey = field('eyebrow'); if (ey !== undefined) patch.eyebrow = ey;
+      const me = field('metric'); if (me !== undefined) patch.metric = me;
+      const bo = field('body'); if (bo !== undefined) patch.body = bo;
+      if (now.color && now.color !== before.color) style.color = now.color;
+      if (now.background && now.background !== before.background) style.background = now.background;
+      if (!now.background && before.background) note('Callout cards need a solid background color. The original background was kept.');
+      if (now.accentColor && now.accentColor !== before.accentColor) style.accentColor = now.accentColor;
+      if (now.size && now.size !== before.size) style.fontSize = now.size;
+      if (now.radius !== undefined && now.radius !== before.radius) style.radius = now.radius;
+      break;
+    }
+    case 'video': {
+      if (now.image && now.image !== before.image) { image = true; patch.width = now.w!; patch.height = now.h!; if (now.alt === before.alt) note('The thumbnail changed but its alternative text did not. Select the image and update the description.'); }
+      else if (!now.image && before.image) note('The thumbnail was removed. The original thumbnail was kept.');
+      else if (now.w && now.h && (Math.abs(now.w - before.w!) > 1 || Math.abs(now.h - before.h!) > 1)) { patch.width = now.w; patch.height = now.h; }
+      if (now.alt !== undefined && now.alt !== before.alt) patch.alt = now.alt;
+      const pl = field('playLabel'); if (pl !== undefined) patch.playLabel = pl;
+      if (now.url !== before.url) { if (isScripted(el.videoUrl)) note('This video uses a link your email platform fills in, so its link can only be changed in Galley.'); else if (now.url) patch.videoUrl = now.url; else note('The video link was removed in Figma. The original link was kept.'); }
+      if (now.background && now.background !== before.background) style.buttonColor = now.background;
+      if (!now.background && before.background) note('Video play bars need a solid color. The original color was kept.');
+      if (now.radius !== undefined && now.radius !== before.radius) style.radius = now.radius;
+      break;
+    }
     case 'table': {
       const c = field('caption'); if (c !== undefined) patch.caption = c;
       if (el.headers.some((_, i) => field(`header.${i}`) !== undefined)) patch.headers = el.headers.map((x, i) => now.fields?.[`header.${i}`] ?? x);
@@ -273,15 +424,15 @@ export function readModules(modules: readonly NodeLike[]): TreeReading {
       if (seen.has(el.id)) return say('info', `${n.name} is a copy of another element. Copies are dropped on export.`, n.id);
       seen.add(el.id); out.nodes[`${order}:${el.id}`] = n.id;
       for (const x of strangers(n)) say('info', `"${x.name}" was added in Figma and is not part of the module. It will be dropped on export.`, x.id);
-      if (n.visible && !eq(el, null) && 'url' in el && el.url && isScripted(el.url)) say('info', `${n.name} has a non-standard link that your email platform fills in. Edit it in Galley.`, n.id);
-      if (el.type === 'text' && allRuns(el.content).some((r) => r.link && isScripted(r.link.url)) && !el.guardrails.locked) say('info', `${n.name} contains a non-standard link that your email platform fills in. Edit it in Galley.`, n.id);
+      if (n.visible && !eq(el, null) && (('url' in el && el.url && isScripted(el.url)) || (el.type === 'video' && isScripted(el.videoUrl)))) say('info', `${n.name} has a non-standard link that your email platform fills in. Edit it in Galley.`, n.id);
+      if (n.visible && !el.guardrails.locked && ((el.type === 'text' && allRuns(el.content).some((r) => r.link && isScripted(r.link.url))) || (el.type === 'social' && el.links.some((l) => isScripted(l.url))))) say('info', `${n.name} contains a non-standard link that your email platform fills in. Edit it in Galley.`, n.id);
       const now = readElement(n, el);
       if (el.guardrails.locked) {
         if (!eq(now, before)) { out.tampered.push(n.id); say('blocked', `${n.name.replace(/^Locked: /, '')} is locked. Your change was not exported and the original was restored.`, n.id); }
         return;
       }
       const d = diffElement(el, before, now, (msg) => say('info', `${n.name}: ${msg}`, n.id));
-      if (d.image) { const pic = parts(n).find((x) => x.getPluginData('role') === 'image')!; out.images.push({ order, elementId: el.id, node: pic.id, name: n.name }); }
+      if (d.image) { const pic = findRole(n, 'image')!; out.images.push({ order, elementId: el.id, node: pic.id, name: n.name, ...(el.type === 'video' ? { field: 'thumbnailSrc' as const } : {}) }); }
       if (Object.keys(d.patch).length || d.image) result.elements.push({ id: el.id, patch: d.patch });
     };
     const walk = (n: NodeLike) => (n.children ?? []).forEach((c) => {
@@ -325,6 +476,7 @@ export function componentToModule(root: NodeLike): { module: ModuleDef; notices:
     }
     if (imageHash(n.fills)) { images.push({ order: 0, elementId: base.id, node: n.id, name: n.name }); return [{ ...base, type: 'image', src: '', alt: n.name, width: Math.round(n.width), height: Math.round(n.height), style: {} }]; }
     if ((n.type === 'LINE' || n.type === 'RECTANGLE') && n.height <= 12) return [{ ...base, type: 'divider', style: { color: solidHex(n.fills) ?? '#D9DEE5', thickness: Math.max(1, Math.round(n.height)) } }];
+    if (n.type === 'FRAME' && !n.children?.length && !solidHex(n.fills) && !imageHash(n.fills) && Math.round(n.height) >= 4 && Math.round(n.height) <= 160) return [{ ...base, type: 'spacer', height: Math.round(n.height) }];
     if (n.children?.length) return n.children.flatMap(convert);
     notices.push({ level: 'info', message: `"${n.name}" (${n.type.toLowerCase()}) has no match in Galley and was left out.`, node: n.id });
     return [];

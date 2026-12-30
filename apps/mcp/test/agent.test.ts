@@ -129,7 +129,7 @@ describe('an assistant builds a campaign', () => {
   });
   it('9. cannot release anything', async () => {
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(27);
+    expect(tools).toHaveLength(36);
     const RELEASE = /\b(sends?|deploys?|publish(es)?|schedules?|approves?|launch(es)?|release|releases)\b/i, NAME = /send|deploy|publish|schedul|approv|recipient|(^|_)review|release|launch|export/i;
     // Reading by status is allowed. So is "send" when it means passing an argument to the tool.
     const READS = new Set(['galley_list_emails:in_review', 'galley_list_emails:approved', 'galley_list_emails:deployed']);

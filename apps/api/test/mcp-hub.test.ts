@@ -37,7 +37,7 @@ it('goes from sign-in to a brief a marketer can use, and records the call withou
   const r = await brief(marketer, id); expect(r.status, JSON.stringify(r.body)).toBe(200);
   expect(r.body.data).toMatchObject({ id: 'TASK-1', title: 'Spring rate update', url: 'https://work.acme.example/TASK-1' }); expect(r.body.data.text).toContain('Rates are reviewed every quarter.');
   const [a] = await audits('mcp.called', id); expect(a).toMatchObject({ actorName: 'Sam Whitlock', data: { tool: 'get_task', job: 'brief', status: 'ok' } }); expect(a!.data.bytes).toBeGreaterThan(100); expect(JSON.stringify(a)).not.toMatch(/TASK-1|Rates are/);
-  expect((await marketer('GET', '/v1/connections')).body.data.find((c: any) => c.id === id)).toMatchObject({ kind: 'work', sandbox: true, settings: {} });
+  const seen = (await marketer('GET', '/v1/connections')).body.data.find((c: any) => c.id === id); expect(seen).toMatchObject({ kind: 'work', sandbox: true }); expect(seen).not.toHaveProperty('settings');
   expect((await brief(marketer, id, 'NOPE')).body.error).toMatchObject({ code: 'UPSTREAM', message: 'Work tool answered: “Task NOPE was not found.”' });
 });
 it('the older read-only address still works for work tools, and cannot be used by a link to call a tool', async () => {

@@ -1,0 +1,375 @@
+# Galley v3 — Production Self-Hosting Stack
+#
+# Usage:
+#   cp deploy/.env.prod.example deploy/.env.prod && chmod 600 deploy/.env.prod
+#   # Fill in secrets (see deploy/.env.prod.example)
+#   docker compose -f deploy/compose.prod.yaml --env-file deploy/.env.prod build
+#   docker compose -f deploy/compose.prod.yaml --env-file deploy/.env.prod up -d postgres redis objects
+#   docker compose -f deploy/compose.prod.yaml --env-file deploy/.env.prod --profile migrate run --rm migrate
+#   docker compose -f deploy/compose.prod.yaml --env-file deploy/.env.prod up -d
+#   # First time only: make the company and its first admin (docs/DEPLOYMENT.md, step 4)
+#
+# Optional mail relay for signatures:
+#   docker compose -f deploy/compose.prod.yaml --env-file deploy/.env.prod --profile relay up -d
+
+name: galley-prod
+
+services:
+  # ---------------------------------------------------------------------------
+  # Edge Reverse Proxy (ONLY service publishing host ports 80/443)
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PUBLIC_DOMAIN: "${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in deploy/.env.prod}"
+      ACME_EMAIL: "${ACME_EMAIL:?set ACME_EMAIL in deploy/.env.prod}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - proxy
+      - egress
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # Galley Web UI (Next.js — strictly internal, no internet egress, no DB access)
+  # ---------------------------------------------------------------------------
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    image: "${GALLEY_IMAGE_PREFIX:-galley}/web:${GALLEY_TAG:-v3}"
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      PORT: "4700"
+      HOSTNAME: "0.0.0.0"
+      # Runtime upstream for Next.js /api/[...path] route handler over private proxy net.
+      API_URL: "http://api:4710"
+    networks:
+      - proxy
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+      - /app/apps/web/.next/cache:size=64m,uid=10001,gid=10001
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4700/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # Galley API, BullMQ Worker & Playwright Chromium Renderer
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: "${GALLEY_IMAGE_PREFIX:-galley}/api:${GALLEY_TAG:-v3}"
+    restart: unless-stopped
+    shm_size: 512mb
+    environment:
+      NODE_ENV: production
+      API_PORT: "4710"
+      API_HOST: "0.0.0.0"
+      HOST: "0.0.0.0"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-galley}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}@postgres:5432/${POSTGRES_DB:-galley}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/.env.prod}@redis:6379"
+      S3_ENDPOINT: "${S3_ENDPOINT:-http://objects:7070}"
+      S3_BUCKET: "${S3_BUCKET:-galley}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-galley}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:?set S3_SECRET_KEY in deploy/.env.prod}"
+      SECRET_KEY: "${SECRET_KEY:?set SECRET_KEY (64 lowercase hex chars) in deploy/.env.prod}"
+      WEB_URL: "https://${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in deploy/.env.prod}"
+      API_URL: "https://${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in deploy/.env.prod}"
+      MCP_URL: "https://${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in deploy/.env.prod}"
+      JOB_PREFIX: "${JOB_PREFIX:-galley}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      # The mail relay signs in with this key. The API and the relay read the same line, so they can't disagree.
+      RELAY_API_TOKEN: "${RELAY_API_TOKEN:-}"
+      RELAY_TENANT: "${RELAY_TENANT:-}"
+    networks:
+      - proxy
+      - data
+      - egress
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      objects:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+      - /home/galley:size=64m,uid=10001,gid=10001
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4710/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # One-shot Drizzle Database Migration Runner (--profile migrate)
+  # ---------------------------------------------------------------------------
+  migrate:
+    profiles: ["migrate"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: "${GALLEY_IMAGE_PREFIX:-galley}/api:${GALLEY_TAG:-v3}"
+    restart: "no"
+    command: ["node", "--import", "/app/node_modules/tsx/dist/loader.mjs", "/app/apps/api/src/db/migrate.ts"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgres://${POSTGRES_USER:-galley}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}@postgres:5432/${POSTGRES_DB:-galley}"
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  # ---------------------------------------------------------------------------
+  # Galley MCP Streamable HTTP Server (never exposed directly; proxied at /mcp)
+  # ---------------------------------------------------------------------------
+  mcp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.mcp
+    image: "${GALLEY_IMAGE_PREFIX:-galley}/mcp:${GALLEY_TAG:-v3}"
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      MCP_PORT: "4720"
+      MCP_HOST: "0.0.0.0"
+      HOST: "0.0.0.0"
+      MCP_URL: "https://${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in deploy/.env.prod}"
+      API_URL: "https://${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN in deploy/.env.prod}"
+      API_INTERNAL_URL: "http://api:4710"
+      SECRET_KEY: "${SECRET_KEY:?set SECRET_KEY (64 lowercase hex chars) in deploy/.env.prod}"
+    networks:
+      - proxy
+      - egress
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4720/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # Optional In-VPC MIME Transport Relay (--profile relay)
+  # Strictly internal (zero public ports). Fails open so mail is never blocked.
+  # ---------------------------------------------------------------------------
+  relay:
+    profiles: ["relay"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.relay
+    image: "${GALLEY_IMAGE_PREFIX:-galley}/relay:${GALLEY_TAG:-v3}"
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      RELAY_PORT: "${RELAY_PORT:-4795}"
+      RELAY_HOST: "0.0.0.0"
+      # Required at startup by packages/connectors/src/relay-main.ts when profile is enabled.
+      RELAY_SECRET: "${RELAY_SECRET:-}"
+      GALLEY_API_URL: "${GALLEY_API_URL:-http://api:4710}"
+      GALLEY_API_TOKEN: "${RELAY_API_TOKEN:-}"
+      RELAY_TIMEOUT_MS: "${RELAY_TIMEOUT_MS:-1500}"
+      RELAY_CACHE_TTL_MS: "${RELAY_CACHE_TTL_MS:-60000}"
+      # Only when the mail server after the relay adds its own DKIM signature. Signed mail is left alone otherwise.
+      RELAY_DKIM_RESIGNED: "${RELAY_DKIM_RESIGNED:-}"
+    networks:
+      - proxy
+      - egress
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.RELAY_PORT || 4795) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # Data Tier (strictly isolated on internal-only `data` network)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-galley}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}"
+      POSTGRES_DB: "${POSTGRES_DB:-galley}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - data
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-galley} -d ${POSTGRES_DB:-galley}"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - "${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/.env.prod}"
+    environment:
+      REDISCLI_AUTH: "${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/.env.prod}"
+    volumes:
+      - redis_data:/data
+    networks:
+      - data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 20
+
+  # Bundled S3-compatible object store (VersityGW).
+  # To use external AWS S3 / Cloudflare R2 / MinIO instead, set S3_ENDPOINT, S3_BUCKET,
+  # S3_ACCESS_KEY, and S3_SECRET_KEY in deploy/.env.prod (and optionally `--scale objects=0`).
+  objects:
+    image: versity/versitygw:latest
+    restart: unless-stopped
+    command:
+      - --access
+      - "${S3_ACCESS_KEY:-galley}"
+      - --secret
+      - "${S3_SECRET_KEY:?set S3_SECRET_KEY in deploy/.env.prod}"
+      - --health
+      - /health
+      - posix
+      - /data
+    volumes:
+      - objects_data:/data
+    networks:
+      - data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # Internal-only proxy mesh between Caddy and app containers (no internet, no DB/Redis/S3).
+  proxy:
+    driver: bridge
+    internal: true
+  # Internal-only data tier reachable ONLY by `api` and `migrate` (zero internet ingress/egress).
+  data:
+    driver: bridge
+    internal: true
+  # Outbound-only bridge for ACME TLS (Caddy), SSO/ESP/LLM/Gmail/S3 (API), MCP, and Relay.
+  # No backend container publishes any host port on this network.
+  egress:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
+  redis_data:
+  objects_data:

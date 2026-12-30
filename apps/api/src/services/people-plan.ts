@@ -3,14 +3,14 @@ import { tidy } from '@galley/compiler';
 import { SOURCES, type Correction, type MailRule, type MailSystem, type Office, type RuleMatch, type Source, type SourceFacts, type SourceRecord } from '../db/signatures.js';
 
 /** How facts from HR, a directory and files become one person. Pure, so a preview and the change it previews cannot disagree. */
-export interface PersonRow { id: string; email: string; sources: Partial<Record<Source, SourceRecord>>; edits: Partial<Record<PersonField, Correction>>; photoId: string | null; mailSystem?: MailSystem | null; leftAt: Date | null }
+export interface PersonRow { id: string; email: string; sources: Partial<Record<Source, SourceRecord>>; edits: Partial<Record<PersonField, Correction>>; photoId: string | null; mailSystem?: MailSystem | null; eventBadge?: string | null; leftAt: Date | null }
 /** One person as a source describes them. A fact left out is unknown and changes nothing; an empty one clears it. */
 export interface Incoming { key: string | null; email: string; /** null when the source did not say. */ active: boolean | null; facts: SourceFacts }
 export type ChangeKind = 'new' | 'update' | /** The source now vouches for this person, but nothing anyone would see changes. */ 'link' | 'left' | 'back' | 'missing' | 'same' | 'problem';
 export interface Change { kind: ChangeKind; id: string | null; email: string; name: string; fields: { field: string; from: string; to: string }[]; note?: string; next?: { email: string; record: SourceRecord } }
 
 export const isEmail = (v: string) => v.length <= 254 && /^[^\s@<>"',;:\\()[\]]+@(?:[a-z0-9-]+\.)+[a-z0-9-]{2,}$/i.test(v);
-const LIMITS: Partial<Record<string, number>> = { address: 240, booking: 500, linkedin: 500, title: 120, department: 120, phone: 60, mobile: 60, pronouns: 40 };
+const LIMITS: Partial<Record<string, number>> = { address: 240, booking: 500, linkedin: 500, website: 500, twitter: 500, github: 500, title: 120, department: 120, phone: 60, mobile: 60, pronouns: 40, credentials: 80, license: 80, calendarLabel: 60 };
 export const cleanFact = (k: string, v: string) => tidy(v, LIMITS[k] ?? 160);
 
 const REGION = new Intl.DisplayNames(['en'], { type: 'region' }), CODES = new Map<string, string>();
@@ -20,7 +20,7 @@ for (const [n, c] of [['usa', 'US'], ['united states of america', 'US'], ['uk', 
 export function countryCode(v: string): string { const s = v.trim(); return CODES.get(s.toLowerCase()) ?? (/^[a-z]{2}$/i.test(s) && [...CODES.values()].includes(s.toUpperCase()) ? s.toUpperCase() : ''); }
 export const countryName = (c: string) => { try { return REGION.of(c) ?? c; } catch { return c; } };
 
-export interface Person { id: string; email: string; facts: Partial<Record<PersonField, string>>; country: string; groups: string[]; /** Which source each detail came from, for the screen. */ from: Partial<Record<PersonField | 'country', Source | 'person' | 'admin'>>; left: boolean; missing: boolean; mail: Mail }
+export interface Person { id: string; email: string; facts: Partial<Record<PersonField, string>>; country: string; groups: string[]; /** Which source each detail came from, for the screen. */ from: Partial<Record<PersonField | 'country', Source | 'person' | 'admin'>>; eventBadge: string | null; left: boolean; missing: boolean; mail: Mail }
 /** `clash` means two sources name different systems, so someone has to choose. */
 export interface Mail { system: MailSystem | null; from: 'hand' | 'rule' | Source | null; clash: boolean }
 const has = (list: string[] | undefined, v: string | undefined) => !list?.length || (!!v && list.some((x) => x.toLowerCase() === v.toLowerCase()));
@@ -46,7 +46,7 @@ export function personOf(r: PersonRow, offices: Office[], scimGroups: string[] =
   facts.email = r.email; if (r.photoId) facts.photo = `asset:${r.photoId}`;
   if (!facts.name) facts.name = '';
   const groups = [...new Set([...scimGroups, ...list.flatMap(([, x]) => x.facts.groups ?? [])])].sort((a, b) => a.localeCompare(b));
-  return { id: r.id, email: r.email, facts, country, groups, from, left: !!r.leftAt, missing: !r.leftAt && isMissing(r.sources), mail: mailOf(r, { facts, country, groups }, mailRules) };
+  return { id: r.id, email: r.email, facts, country, groups, from, eventBadge: r.eventBadge ?? null, left: !!r.leftAt, missing: !r.leftAt && isMissing(r.sources), mail: mailOf(r, { facts, country, groups }, mailRules) };
 }
 
 /** The database keeps facts in an order of its own, so changes are always listed in this one. */

@@ -62,7 +62,7 @@ export function build(plan: PlanNode, kit: FontKit, images: Record<string, strin
     const r = figma.createRectangle();
     tag(r);
     if (plan.k === 'image') { const hash = images[plan.src]; r.resize(plan.w, plan.h); r.cornerRadius = plan.radius; r.fills = hash ? [{ type: 'IMAGE', scaleMode: 'FILL', imageHash: hash }] : [solid('#D9DEE5')]; }
-    else { r.resize(100, plan.h); r.fills = [solid(plan.fill)]; }
+    else { r.resize(plan.w ?? 100, plan.h); r.fills = [solid(plan.fill)]; }
     return r;
   }
   const f = figma.createFrame();
@@ -73,15 +73,17 @@ export function build(plan: PlanNode, kit: FontKit, images: Record<string, strin
   f.paddingTop = top; f.paddingRight = right; f.paddingBottom = bottom; f.paddingLeft = left;
   f.fills = plan.fill ? [solid(plan.fill)] : [];
   if (plan.radius !== undefined) f.cornerRadius = plan.radius;
-  if (plan.width) f.resize(plan.width, 10);
-  f.primaryAxisSizingMode = plan.width && plan.dir === 'H' ? 'FIXED' : 'AUTO';
-  f.counterAxisSizingMode = plan.width && plan.dir === 'V' ? 'FIXED' : 'AUTO';
+  if (plan.width || plan.height) f.resize(plan.width ?? 100, plan.height ?? 10);
+  f.primaryAxisSizingMode = (plan.dir === 'H' ? plan.width : plan.height) ? 'FIXED' : 'AUTO';
+  f.counterAxisSizingMode = (plan.dir === 'V' ? plan.width : plan.height) ? 'FIXED' : 'AUTO';
   if (plan.align && plan.dir === 'V') f.counterAxisAlignItems = plan.align === 'center' ? 'CENTER' : plan.align === 'right' ? 'MAX' : 'MIN';
+  if (plan.align && plan.dir === 'H') f.primaryAxisAlignItems = plan.align === 'center' ? 'CENTER' : plan.align === 'right' ? 'MAX' : 'MIN';
   for (const c of plan.children) {
     const n = build(c, kit, images);
     f.appendChild(n);
-    const fixed = c.k === 'image' || (c.k !== 'rect' && c.hug) || (c.k === 'frame' && c.width);
+    const fixed = c.k === 'image' || (c.k === 'rect' && Boolean(c.w)) || ((c.k === 'frame' || c.k === 'text') && Boolean(c.hug)) || (c.k === 'frame' && Boolean(c.width));
     if (!fixed) n.layoutSizingHorizontal = 'FILL';
+    if (c.k === 'rect' && c.stretchV && plan.dir === 'H') n.layoutSizingVertical = 'FILL';
   }
   if (plan.hidden) f.visible = false;
   return f;

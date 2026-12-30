@@ -8,6 +8,7 @@ import { encrypt, hashPassword } from '../crypto.js';
 import type { Deps } from '../deps.js';
 import { audit } from '../services/audit.js';
 import type { ClientOp } from '../services/documents.js';
+import { sealConnection } from '../services/release.js';
 import { services } from '../server.js';
 import { ART, LIBRARIES, PASSWORD, RETAIL_MODULES, SEGMENTS, SETS, SSO_GROUPS, TEMPLATES, USERS, WEALTH_MODULES, brandBook, modules } from './demo.js';
 import { addSignatureSamples } from './demo-signatures.js';
@@ -54,9 +55,9 @@ export async function seed(d: Deps, opt: { campaigns?: boolean } = {}): Promise<
       const [row] = await tx.insert(t.templates).values({ tenantId, libraryId: libraries[x.library]!, name: x.name, description: x.description, doc }).returning();
       templates[x.name] = row!.id;
     }
-    for (const provider of ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem', 'mailgun', 'wordpress'] as const) {
+    for (const provider of ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'klaviyo', 'resend', 'postmark', 'smtp', 'veeva', 'workfront', 'asana', 'jira', 'linear', 'aem', 'mailgun', 'wordpress', 'slack', 'teams', 'litmus', 'eoa', 'workday', 'rippling', 'okta'] as const) {
       const c = sandboxConfig(provider, env.SANDBOX_URL);
-      const [row] = await tx.insert(t.connections).values({ tenantId, provider, name: `${PROVIDERS[provider].label} sandbox`, baseUrl: c.baseUrl, authUrl: c.authUrl ?? null, credentials: encrypt(JSON.stringify(c.credentials), env.SECRET_KEY), settings: c.settings, sandbox: true, libraryIds: provider === 'braze' ? [libraries.retail_banking!] : [] }).returning();
+      const [row] = await tx.insert(t.connections).values({ tenantId, provider, name: `${PROVIDERS[provider].label} sandbox`, ...sealConnection(provider, c.baseUrl, c.credentials, env.SECRET_KEY), authUrl: c.authUrl ?? null, settings: c.settings, sandbox: true, libraryIds: provider === 'braze' ? [libraries.retail_banking!] : [] }).returning();
       connections[provider] = row!.id;
     }
     // Offered next to password sign-in, not instead of it. The API ignores it unless the web app runs on this computer.

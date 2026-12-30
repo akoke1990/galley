@@ -4,6 +4,7 @@ export interface Step { label: string; href: string; detail?: string; tone: 'sto
 export function nextStep(e: EmailFull, can: (p: Me['permissions'][number]) => boolean): Step | null {
   const at = homeOf(e), sig = e.channel === 'signature', r = e.review, edits = can('email.edit');
   if (e.status === 'deployed') return null;
+  if (r?.redrawn) return can('review.request') ? { label: 'Request review again', href: `${at}/review`, detail: 'It comes out differently now, so earlier sign-offs no longer count.', tone: 'stop' } : null;
   if (e.status === 'approved') return can(sig ? 'signature.rollout' : 'email.deploy') ? { label: sig ? 'Roll it out' : 'Release it', href: `${at}/release`, detail: 'Every stage has signed off.', tone: 'go' } : null;
   if (e.status === 'in_review') { const now = r?.stages.find((s) => !s.decision); return { label: 'See the review', href: `${at}/review`, detail: now && `Waiting for ${now.name}.`, tone: 'wait' }; }
   if (!edits) return null;

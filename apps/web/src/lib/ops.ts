@@ -1,4 +1,6 @@
 import type { Declined } from '@galley/governance';
+import { elementsOf } from './doc';
+import type { Doc } from './types';
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const same = (a: unknown, b: unknown) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b);
 /** Walks any JSON value and swaps the leaves `f` recognizes. */
@@ -15,3 +17,5 @@ export function sentence(ops: unknown, term: string): [string, string, string] |
 export function longest(ops: unknown): string { let out = ''; walk(ops, (v) => { if (typeof v === 'string' && v.length > out.length) out = v; return v; }); return out; }
 /** "modules.2.elements.4.style.background" is section 2, part 4. */
 export function placeOf(path: string): { moduleId: number; elementId?: number } | null { const m = /modules\.(\d+)(?:.*?elements\.(\d+))?/.exec(path); return m ? { moduleId: Number(m[1]), ...(m[2] ? { elementId: Number(m[2]) } : {}) } : null; }
+/** The same place in words, such as "Hero, headline". */
+export function nameOf(doc: Doc, path: string): string { const p = placeOf(path), m = p && doc.modules.find((x) => x.id === p.moduleId), e = m && elementsOf(m).find((x) => x.id === p.elementId); return m ? `${m.name}${e ? `, ${(e.name ?? e.type).toLowerCase()}` : ''}` : /^settings\.(\w+)/.exec(path)?.[1]?.replace('subject', 'subject line') ?? 'campaign'; }

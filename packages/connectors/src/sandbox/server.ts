@@ -5,28 +5,64 @@ import formbody from '@fastify/formbody';
 import multipart from '@fastify/multipart';
 import type { ConnectionConfig, ProviderId } from '../types.js';
 import { SANDBOX_SSO, idpRoutes } from './idp.js';
-import { ENTRA_CREDENTIALS, GOOGLE_ADMIN, SANDBOX_ENTRA, entraRoutes, googleDirectoryRoutes } from './directories.js';
+import {
+  ENTRA_CREDENTIALS, GOOGLE_ADMIN, SANDBOX_ENTRA, SANDBOX_OKTA, SANDBOX_RIPPLING, SANDBOX_WORKDAY,
+  entraRoutes, googleDirectoryRoutes, oktaRoutes, ripplingRoutes, workdayRoutes,
+} from './directories.js';
 import { HR_CREDENTIALS, hrRoutes, mailKey, mailRoutes } from './signatures.js';
 import { SANDBOX_MAILGUN, mailgunRoutes } from './mailgun.js';
 import { mcpRoutes } from './mcp.js';
 import { SANDBOX_WP, wordpressRoutes } from './wordpress.js';
+import {
+  SANDBOX_ECOSYSTEM, eoaRoutes, jiraRoutes, klaviyoRoutes,
+  linearRoutes, litmusRoutes, postmarkRoutes, resendRoutes, sandboxResults, slackRoutes, smtpRoutes, teamsRoutes,
+} from './ecosystem.js';
 
 /** Local stand-ins for each vendor, built from their public docs. They check auth, content types and versions as documented. */
 type Obj = Record<string, any>;
 interface State { tokens: Set<string>; items: Map<string, Obj>; extra: Record<string, Obj[]>; faults: { status: number; body?: unknown; headers?: Record<string, string>; delayMs?: number }[]; next: number }
-const IDS: ProviderId[] = ['sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem', 'bamboohr', 'googledirectory', 'entra', 'gmail', 'mailgun', 'wordpress'];
+const IDS: ProviderId[] = [
+  'sfmc', 'marketo', 'braze', 'ajo', 'eloqua', 'veeva', 'workfront', 'asana', 'aem',
+  'bamboohr', 'googledirectory', 'entra', 'workday', 'rippling', 'okta', 'gmail', 'mailgun', 'wordpress',
+  'klaviyo', 'resend', 'postmark', 'smtp',
+  'jira', 'linear', 'slack', 'teams', 'litmus', 'eoa',
+];
 const CREDS = { clientId: 'sandbox-client', clientSecret: 'sandbox-secret-value' };
 const BRAZE_KEY = 'sandbox-braze-key', ASANA_TOKEN = 'sandbox-asana-token', AEM_TOKEN = 'sandbox-aem-token', LOGIN = { site: 'AcmeSandbox', username: 'sandbox.user', password: 'sandbox-password' };
 const AJO_TYPE = 'application/vnd.adobe.ajo.template.v1+json', ORG = 'SANDBOX@AdobeOrg';
 
 export function sandboxConfig(provider: ProviderId, baseUrl: string): ConnectionConfig {
-  const base = `${baseUrl.replace(/\/+$/, '')}/${provider}`, settings: Record<ProviderId, Record<string, unknown>> = {
+  const root = baseUrl.replace(/\/+$/, ''), base = `${root}/${provider}`;
+  const urlOverride: Partial<Record<ProviderId, string>> = { slack: `${base}/webhook`, teams: `${base}/webhook` };
+  const settings: Record<ProviderId, Record<string, unknown>> = {
     sfmc: { categoryId: 10 }, marketo: { folderId: 1017, folderType: 'Program', templateFolderId: 15, fromName: 'Acme Global Financial', fromEmail: 'news@acme.example' }, braze: { tags: ['Galley'] }, ajo: { orgId: ORG, sandboxName: 'dev' },
-    eloqua: { emailGroupId: 1, emailHeaderId: 1, emailFooterId: 1, encodingId: 1 }, veeva: { vaultId: '1776' }, workfront: {}, asana: {}, aem: {}, bamboohr: { mobile: true }, googledirectory: { adminEmail: GOOGLE_ADMIN }, entra: { directoryId: SANDBOX_ENTRA.directoryId }, gmail: {}, mailgun: { domain: SANDBOX_MAILGUN.domain, from: 'Acme Global Financial <news@acme.example>' }, wordpress: {},
+    eloqua: { emailGroupId: 1, emailHeaderId: 1, emailFooterId: 1, encodingId: 1 }, veeva: { vaultId: '1776' }, workfront: {}, asana: {}, aem: {}, bamboohr: { mobile: true }, googledirectory: { adminEmail: GOOGLE_ADMIN }, entra: { directoryId: SANDBOX_ENTRA.directoryId }, workday: { tenant: SANDBOX_WORKDAY.tenant, mobile: true }, rippling: { mobile: true }, okta: {}, gmail: {}, mailgun: { domain: SANDBOX_MAILGUN.domain, from: 'Acme Global Financial <news@acme.example>' }, wordpress: {},
+    klaviyo: {},
+    resend: { from: 'Acme Global Financial <news@acme.example>' },
+    postmark: { from: 'Acme Global Financial <news@acme.example>' },
+    smtp: { from: 'Acme Global Financial <news@acme.example>' },
+    jira: {},
+    linear: {},
+    slack: {},
+    teams: {},
+    litmus: {},
+    eoa: {},
   };
-  const credentials: Record<ProviderId, Record<string, string>> = { sfmc: CREDS, marketo: CREDS, braze: { apiKey: BRAZE_KEY }, ajo: CREDS, eloqua: { ...CREDS, ...LOGIN }, veeva: { username: LOGIN.username, password: LOGIN.password }, workfront: CREDS, asana: { accessToken: ASANA_TOKEN }, aem: { accessToken: AEM_TOKEN }, bamboohr: HR_CREDENTIALS, entra: ENTRA_CREDENTIALS, googledirectory: provider === 'googledirectory' ? { serviceAccountKey: mailKey() } : {}, gmail: provider === 'gmail' ? { serviceAccountKey: mailKey() } : {}, mailgun: { apiKey: SANDBOX_MAILGUN.key }, wordpress: { username: 'editor', applicationPassword: SANDBOX_WP.password } };
+  const credentials: Record<ProviderId, Record<string, string>> = {
+    sfmc: CREDS, marketo: CREDS, braze: { apiKey: BRAZE_KEY }, ajo: CREDS, eloqua: { ...CREDS, ...LOGIN }, veeva: { username: LOGIN.username, password: LOGIN.password }, workfront: CREDS, asana: { accessToken: ASANA_TOKEN }, aem: { accessToken: AEM_TOKEN }, bamboohr: HR_CREDENTIALS, entra: ENTRA_CREDENTIALS, workday: { accessToken: SANDBOX_WORKDAY.accessToken }, rippling: { apiToken: SANDBOX_RIPPLING.apiToken }, okta: { apiToken: SANDBOX_OKTA.apiToken }, googledirectory: provider === 'googledirectory' ? { serviceAccountKey: mailKey() } : {}, gmail: provider === 'gmail' ? { serviceAccountKey: mailKey() } : {}, mailgun: { apiKey: SANDBOX_MAILGUN.key }, wordpress: { username: 'editor', applicationPassword: SANDBOX_WP.password },
+    klaviyo: { apiKey: SANDBOX_ECOSYSTEM.klaviyoKey },
+    resend: { apiKey: SANDBOX_ECOSYSTEM.resendKey },
+    postmark: { serverToken: SANDBOX_ECOSYSTEM.postmarkServerToken },
+    smtp: { apiKey: SANDBOX_ECOSYSTEM.smtpKey },
+    jira: { email: SANDBOX_ECOSYSTEM.jiraEmail, apiToken: SANDBOX_ECOSYSTEM.jiraToken },
+    linear: { apiKey: SANDBOX_ECOSYSTEM.linearKey },
+    slack: {},
+    teams: {},
+    litmus: { apiKey: SANDBOX_ECOSYSTEM.litmusKey },
+    eoa: { apiKey: SANDBOX_ECOSYSTEM.eoaKey, password: SANDBOX_ECOSYSTEM.eoaPassword },
+  };
   const auth: Partial<Record<ProviderId, string>> = { sfmc: `${base}/auth`, marketo: `${base}/identity`, ajo: base, eloqua: base, workfront: base, gmail: base, googledirectory: base, entra: base };
-  return { provider, baseUrl: base, ...(auth[provider] ? { authUrl: auth[provider] } : {}), credentials: { ...credentials[provider] }, settings: { ...settings[provider] } };
+  return { provider, baseUrl: urlOverride[provider] ?? base, ...(auth[provider] ? { authUrl: auth[provider] } : {}), credentials: { ...credentials[provider] }, settings: { ...settings[provider] } };
 }
 
 const BRIEF = `Campaign: Year-End Planning Review
@@ -117,6 +153,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
       return rep.code(id ? 200 : 201).send(item);
     };
     a.post('/asset/v1/content/assets', async (r, rep) => { if (guard(r, rep)) return save(r, rep); return rep; });
+    a.get('/asset/v1/content/assets', async (r, rep) => { if (!guard(r, rep)) return rep; const size = Number((r.query as Obj).$pagesize ?? 50); return { count: st.items.size, page: 1, pageSize: size, links: {}, items: [...st.items.values()].slice(0, size) }; });
     a.put<{ Params: { id: string } }>('/asset/v1/content/assets/:id', async (r, rep) => { if (!guard(r, rep)) return rep; return st.items.has(r.params.id) ? save(r, rep, r.params.id) : rep.code(404).send({ message: 'Asset not found', errorcode: 10003 }); });
     a.get<{ Params: { id: string } }>('/asset/v1/content/assets/:id', async (r, rep) => { if (!guard(r, rep)) return rep; return st.items.get(r.params.id) ?? rep.code(404).send({ message: 'Asset not found', errorcode: 10003 }); });
   });
@@ -135,6 +172,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
       x.post<I>('/emailTemplate/:id/approveDraft.json', async (r) => { const t = templates.get(r.params.id); if (!t) return err('702', 'Template not found'); t.status = 'approved'; return ok({ id: t.id, status: 'approved' }); });
       x.post('/emails.json', async (r) => { const b = r.body as Obj, t = templates.get(b.template); for (const k of ['name', 'folder', 'template', 'fromName', 'fromEmail']) if (!b[k]) return err('701', `${k} cannot be blank`); if (t?.status !== 'approved') return err('709', 'Template must be approved'); if ([...st.items.values()].some((e) => e.name === b.name)) return err('709', 'Email name must be unique'); const e = { id: st.next++, name: b.name, status: 'draft', template: t.id, folder: JSON.parse(b.folder), subject: { type: 'Text', value: b.subject }, content: {} as Obj }; st.items.set(String(e.id), e); return ok(e); });
       const email = (id: string) => st.items.get(id);
+      x.get('/emails.json', async (r) => (st.items.size ? ok(...[...st.items.values()].slice(0, Number((r.query as Obj).maxReturn ?? 20))) : { success: true, errors: [], warnings: ['No assets found for the given search criteria.'], requestId: randomUUID() }));
       x.get<I>('/email/:id.json', async (r) => { const e = email(r.params.id); return e ? ok(e) : err('702', 'Email not found'); });
       x.get<I>('/email/:id/fullContent.json', async (r) => { const e = email(r.params.id); return e ? ok({ id: e.id, status: e.status, content: templates.get(String(e.template))!.html.replace(/(<div class="mktEditable" id="([^"]+)">)(<\/div>)/, (_m: string, o: string, k: string, z: string) => o + (e.content[k] ?? '') + z) }) : err('702', 'Email not found'); });
       x.post<I>('/email/:id/content.json', async (r) => { const e = email(r.params.id), b = r.body as Obj; if (!e) return err('702', 'Email not found'); if (b.subject) e.subject = JSON.parse(b.subject); return ok({ id: e.id }); });
@@ -150,6 +188,14 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
     a.post('/templates/email/create', async (r, rep) => { const b = r.body as Obj, e = !b.template_name || !b.body ? 'template_name and body are required.' : bad(b); if (e) return rep.code(400).send({ message: e }); const id = randomUUID(); st.items.set(id, { ...b, email_template_id: id }); return rep.code(201).send({ email_template_id: id, message: 'success' }); });
     a.post('/templates/email/update', async (r, rep) => { const b = r.body as Obj, have = st.items.get(b.email_template_id); if (!have) return rep.code(400).send({ message: 'Email template ID is invalid for this App Group.' }); const e = bad({ ...have, ...b }); if (e) return rep.code(400).send({ message: e }); st.items.set(b.email_template_id, { ...have, ...b }); return rep.code(201).send({ message: 'success' }); });
     a.get('/templates/email/info', async (r, rep) => st.items.get((r.query as Obj).email_template_id) ?? rep.code(400).send({ message: 'Email template ID is invalid for this App Group.' }));
+    a.get('/templates/email/list', async () => ({ count: st.items.size, templates: [...st.items.values()].map((t) => ({ email_template_id: t.email_template_id, template_name: t.template_name })), message: 'success' }));
+    a.get('/campaigns/data_series', async (r, rep) => {
+      const q = r.query as Obj, m = sandboxResults(st, String(q.campaign_id ?? '')), length = Number(q.length); if (!(length >= 1 && length <= 100)) return rep.code(400).send({ message: 'length must be between 1 and 100.' });
+      if (!m) return rep.code(400).send({ message: 'Invalid campaign ID.' });
+      // Braze gives a row for each day, with the results of each variation inside it. This campaign has one variation, sent over two days.
+      const part = (x: number, day: number) => (day ? Math.floor(x / 3) : x - Math.floor(x / 3)), day = (d: number) => ({ time: new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10), messages: { email: [{ variation_name: 'Variant 1', variation_api_id: `${String(q.campaign_id)}-1`, sent: part(m.sent, d), opens: part(m.opens, d) * 2, unique_opens: part(m.opens, d), clicks: part(m.clicks, d) * 2, unique_clicks: part(m.clicks, d), unsubscribes: part(m.unsubscribes, d), bounces: part(m.bounces, d), delivered: part(m.sent - m.bounces, d), reported_spam: 0 }] }, conversions: 0, unique_recipients: part(m.sent, d) });
+      return { message: 'success', data: [day(1), day(0)] };
+    });
   });
 
   const ims = (a: FastifyInstance, st: State) => a.post('/ims/token/v3', async (r, rep) => { const b = r.body as Obj; return b.client_id === CREDS.clientId && b.client_secret === CREDS.clientSecret && b.grant_type === 'client_credentials' ? { access_token: token(st), token_type: 'bearer', expires_in: 86399 } : rep.code(400).send({ error: 'invalid_client', error_description: 'invalid client_id parameter' }); });
@@ -163,11 +209,12 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
         const write = r.method !== 'GET';
         // The docs forbid Accept on writes without exempting the wildcard, so the strict reading is enforced here.
         if (write && r.headers.accept !== undefined) return err(rep, 406, '1002-406', 'Accept header is not supported on this request');
-        if (!write && r.headers.accept !== AJO_TYPE) return err(rep, 406, '1003-406', 'Accept header must name the template media type');
+        if (!write && r.headers.accept !== ((r.params as Obj).id ? AJO_TYPE : AJO_TYPE.replace('.template.', '.template-list.'))) return err(rep, 406, '1003-406', 'Accept header must name the template media type');
         if (write && r.headers['content-type'] !== AJO_TYPE) return err(rep, 415, '1004-415', 'Unsupported content type');
         if (write && (!(r.body as Obj)?.name || (r.body as Obj).templateType !== 'content')) return err(rep, 400, '1005-400', 'name and templateType "content" are required');
       });
       type I = { Params: { id: string } };
+      x.get('/', async (r) => { const items = [...st.items.values()].slice(0, Number((r.query as Obj).limit ?? 20)).map((t) => ({ id: t.id, name: t.name, templateType: t.templateType, channels: t.channels })); return { _page: { count: items.length }, items, _links: {} }; });
       x.post('/', async (r, rep) => { const id = randomUUID(), etag = `"${randomUUID()}"`; st.items.set(id, { ...(r.body as Obj), id, etag }); return rep.code(201).headers({ 'x-resource-id': id, location: `/templates/${id}`, etag }).send(); });
       x.get<I>('/:id', async (r, rep) => { const t = st.items.get(r.params.id); return t ? rep.header('etag', t.etag).send(t) : err(rep, 404, '1006-404', 'Template not found'); });
       x.put<I>('/:id', async (r, rep) => { const t = st.items.get(r.params.id); if (!t) return err(rep, 404, '1006-404', 'Template not found'); if (!r.headers['if-match']) return err(rep, 428, '1007-428', 'If-Match is required'); if (r.headers['if-match'] !== t.etag) return err(rep, 409, '1008-409', 'The template was changed by someone else'); const etag = `"${randomUUID()}"`; st.items.set(t.id, { ...(r.body as Obj), id: t.id, etag }); return rep.code(204).header('etag', etag).send(); });
@@ -184,6 +231,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
       type I = { Params: { id: string } };
       x.post('/email', async (r, rep) => { const b = r.body as Obj, e = bad(b); if (e) return rep.code(400).send(e); const o = shape(b, String(st.next++)); st.items.set(o.id, o); return rep.code(201).send(o); });
       x.get<I>('/email/:id', async (r, rep) => st.items.get(r.params.id) ?? rep.code(404).send());
+      x.get('/emails', async (r) => { const pageSize = Number((r.query as Obj).count ?? 1000); return { type: 'QueryResultEmail', elements: [...st.items.values()].slice(0, pageSize).map((e) => ({ type: 'Email', id: e.id, name: e.name })), page: 1, pageSize, total: st.items.size }; });
       x.put<I>('/email/:id', async (r, rep) => { if (!st.items.has(r.params.id)) return rep.code(404).send(); const b = r.body as Obj, e = bad(b); if (e) return rep.code(400).send(e); const o = shape(b, r.params.id); st.items.set(o.id, o); return o; });
       for (const kind of ['dynamicContents', 'fieldMerges']) x.get(`/${kind}`, async (r) => { const m = /name='(.*)'/.exec((r.query as Obj).search ?? ''), elements = (st.extra[kind] ?? []).filter((e) => !m || e.name === m[1]); return { elements, page: 1, pageSize: 1000, total: elements.length }; });
     }, { prefix: '/api/REST/2.0/assets' });
@@ -193,6 +241,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
     const err = (type: string, message: string) => ({ responseStatus: 'FAILURE', errors: [{ type, message }] }), root = '/api/v25.3', states = ['Draft', 'In Review', 'Approved for Production'];
     a.post(`${root}/auth`, async (r) => { const b = r.body as Obj; return b.username === LOGIN.username && b.password === LOGIN.password ? { responseStatus: 'SUCCESS', sessionId: token(st), userId: 1, vaultId: 1776, vaultIds: [{ id: 1776, name: 'Sandbox' }] } : err('USERNAME_OR_PASSWORD_INCORRECT', 'Authentication failed for user'); });
     const guard = (r: FastifyRequest) => (st.tokens.has(r.headers.authorization ?? '') ? undefined : err('INVALID_SESSION_ID', 'Invalid or expired session ID.'));
+    a.get(`${root}/objects/users/me`, async (r) => guard(r) ?? { responseStatus: 'SUCCESS', users: [{ user: { id: 1, user_name__v: LOGIN.username } }] });
     a.post(`${root}/objects/documents`, async (r) => { const g = guard(r); if (g) return g; const b = await parts(r); for (const k of ['name__v', 'type__v', 'lifecycle__v']) if (!b[k]) return err('PARAMETER_REQUIRED', `Missing required parameter [${k}]`); if (b.file?.data.subarray(0, 5).toString() !== '%PDF-') return err('INVALID_DATA', 'The file is not a PDF'); const id = st.next++; st.items.set(String(id), { ...b, id, status__v: 'Draft', major_version_number__v: 0, minor_version_number__v: 1 }); return { responseStatus: 'SUCCESS', responseMessage: 'successfully created document', id }; });
     a.get<{ Params: { id: string } }>(`${root}/objects/documents/:id`, async (r) => { const g = guard(r); if (g) return g; const d = st.items.get(r.params.id); if (!d) return err('INVALID_DATA', 'The resource does not exist'); const { file: _f, ...document } = d; return { responseStatus: 'SUCCESS', document }; });
     a.post<{ Params: { id: string } }>('/_advance/:id', async (r, rep) => { const d = st.items.get(r.params.id); if (!d) return rep.code(404).send(); d.status__v = states[Math.min(states.indexOf(d.status__v) + 1, states.length - 1)]; return { status: d.status__v }; });
@@ -201,6 +250,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
   vendor('workfront', (a, st) => {
     ims(a, st);
     const guard = (r: FastifyRequest, rep: FastifyReply) => bearer(st, r) || (rep.code(401).send({ error: { class: 'com.attask.common.AuthenticationException', message: 'You are not currently logged in' } }), false);
+    a.get('/attask/api/:v/task/search', async (r, rep) => (guard(r, rep) ? { data: [...st.items.values()].slice(0, Number((r.query as Obj).$$LIMIT ?? 100)).map((t) => ({ ID: t.ID, name: t.name, objCode: 'TASK' })) } : rep));
     a.get<{ Params: { id: string } }>('/attask/api/:v/task/:id', async (r, rep) => { if (!guard(r, rep)) return rep; const t = st.items.get(r.params.id); return t ? { data: t } : rep.code(404).send({ error: { message: 'TASK not found' } }); });
     a.post('/attask/api/:v/note', async (r, rep) => { if (!guard(r, rep)) return rep; const b = r.body as Obj; if (b.noteObjCode !== 'TASK' || !st.items.has(b.objID) || !b.noteText) return rep.code(400).send({ error: { message: 'objID and noteText are required' } }); const n = { ID: String(st.next++), objID: b.objID, noteText: b.noteText }; (st.extra.notes ??= []).push(n); return { data: n }; });
   });
@@ -208,6 +258,7 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
   vendor('asana', (a, st) => {
     a.addHook('preHandler', async (r, rep) => { if (r.headers.authorization !== `Bearer ${ASANA_TOKEN}`) return rep.code(401).send({ errors: [{ message: 'Not Authorized' }] }); });
     type G = { Params: { gid: string } };
+    a.get('/users/me', async () => ({ data: { gid: 'usr_asana_1', name: 'Galley Bot', email: 'asana.bot@acme.example' } }));
     a.get<G>('/tasks/:gid', async (r, rep) => { const t = st.items.get(r.params.gid); return t ? { data: t } : rep.code(404).send({ errors: [{ message: `task: Unknown object: ${r.params.gid}` }] }); });
     a.post<G>('/tasks/:gid/stories', async (r, rep) => { const d = (r.body as Obj).data; if (!st.items.has(r.params.gid) || !d || Boolean(d.text) === Boolean(d.html_text)) return rep.code(400).send({ errors: [{ message: 'Send either text or html_text.' }] }); const s = { gid: String(st.next++), task: r.params.gid, text: d.text }; (st.extra.stories ??= []).push(s); return rep.code(201).send({ data: s }); });
   });
@@ -231,7 +282,20 @@ export async function startSandbox(opt: { port?: number; host?: string } = {}): 
   vendor('bamboohr', hrRoutes);
   vendor('googledirectory', googleDirectoryRoutes);
   vendor('entra', entraRoutes);
+  vendor('workday', workdayRoutes);
+  vendor('rippling', ripplingRoutes);
+  vendor('okta', oktaRoutes);
   vendor('gmail', mailRoutes);
+  vendor('klaviyo', klaviyoRoutes);
+  vendor('resend', resendRoutes);
+  vendor('postmark', postmarkRoutes);
+  vendor('smtp', smtpRoutes);
+  vendor('jira', jiraRoutes);
+  vendor('linear', linearRoutes);
+  vendor('slack', slackRoutes);
+  vendor('teams', teamsRoutes);
+  vendor('litmus', litmusRoutes);
+  vendor('eoa', eoaRoutes);
 
   const url = await app.listen({ port: opt.port ?? 0, host: opt.host ?? '127.0.0.1' });
   return { url, close: async () => { app.server.closeAllConnections(); await app.close(); } };

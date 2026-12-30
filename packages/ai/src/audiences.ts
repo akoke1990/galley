@@ -4,8 +4,7 @@ import type { Flag } from './facts.js';
 import type { LlmConfig } from './gateway.js';
 import { docText, placesOf, type Place } from './places.js';
 import { guardOf, refuse, report, toRound, tryCopy, notOffered, viewsOf, type Common, type OpenPlace, type Proposal } from './propose.js';
-import { EDITS_SCHEMA, Edits, SOURCE_RULE, Workspace, ask, brandRules, fence, softly, tryWith, writerOf, type Refusal, type Round } from './workspace.js';
-import { MAX_ROUNDS } from './draft.js';
+import { EDITS_SCHEMA, Edits, MAX_ROUNDS, SOURCE_RULE, Workspace, ask, brandRules, fence, softly, tryWith, writerOf, type Refusal, type Round } from './workspace.js';
 
 export const MAX_AUDIENCE_PLACES = 120;
 export interface AudienceCopy { ref: string; moduleId: number; elementId: number; element: string; base: string; text: string; /** The change that writes this copy, or null when the audience keeps what it has. */ change: string | null; flags: Flag[] }
@@ -59,6 +58,7 @@ ${SOURCE_RULE}`;
     if (first) retry.push(...open.filter((p) => !seen.has(p.place.ref)).map((p) => ({ ...p, problem: 'No copy was returned for this item.' })));
     rounds.push(toRound(open.length, ok, declined)); open = retry;
   }
+  await ws.replay();
   await ws.drop([...needs.values()].filter((k) => !ws.items.some((i) => i.requires.includes(k))));
   const quiet = all.filter((p) => !answered.has(p.place.ref)).length;
   if (quiet) cannot.push(`${quiet} ${quiet === 1 ? 'item was' : 'items were'} not written, so ${quiet === 1 ? 'it keeps its' : 'they keep their'} current copy.`);

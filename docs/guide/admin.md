@@ -75,4 +75,4 @@ Under **Draft writer** on **Connections**, choose a provider and enter your key.
 - Replace all demo accounts and passwords.
 - Test each connection with a real test account.
 - Set up backups of the database and stored files.
-- Read [the README's section on going online](../../README.md#before-you-put-this-on-the-internet).
+- Read [the hosting guide](../DEPLOYMENT.md). It starts with what has and hasn't been tried.

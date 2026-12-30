@@ -5,11 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./person": "./src/person.ts"
+    "./person": "./src/person.ts",
+    "./signature-start": "./src/signature-start.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "build": "tsc -p ."
+    "build": "tsc -p .",
+    "test": "vitest run"
   },
   "dependencies": {
     "zod": "^4.0.0"

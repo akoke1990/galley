@@ -3,8 +3,7 @@ import { BULLET, VAGUE, auditElement, evaluateVoice, type PolicyContext, type Qa
 import type { LlmConfig } from './gateway.js';
 import { docText, opFor, placesOf, plain, type Place } from './places.js';
 import { guardOf, notOffered, refuse, report, toRound, tryCopy, viewsOf, type Common, type OpenPlace, type Proposal } from './propose.js';
-import { EDITS_SCHEMA, Edits, SOURCE_RULE, Workspace, ask, brandRules, fence, softly, tryWith, writerOf, type Refusal, type Round } from './workspace.js';
-import { MAX_ROUNDS } from './draft.js';
+import { EDITS_SCHEMA, Edits, MAX_ROUNDS, SOURCE_RULE, Workspace, ask, brandRules, fence, softly, tryWith, writerOf, type Refusal, type Round } from './workspace.js';
 
 /** `fixed` was proved by running the same checks on the result. `needs_person` says why AI should not or could not. */
 export interface FixedIssue extends QaIssue { outcome: 'fixed' | 'needs_person'; changes: string[]; why?: string }

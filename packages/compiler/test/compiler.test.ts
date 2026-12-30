@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import * as cheerio from 'cheerio';
 import { Liquid } from 'liquidjs';
+import Handlebars from 'handlebars';
 import velocity from 'velocityjs';
 import { unzipSync } from 'fflate';
 import { applyOps, runQa, type Op } from '@galley/governance';
 import { enumerateVariants, type Doc, type SegmentSet } from '@galley/ast';
 import { brand, ctx, library, makeDoc } from '../../governance/test/fixtures.js';
-import { compileFor, compilePage, compileVariants, exportText, exportVariants, renderText, toEml, toZip, trackedUrl, type DialectId } from '../src/index.js';
+import { DIALECTS, compileFor, compilePage, compileVariants, exportText, exportVariants, renderEmailText, renderText, toEml, toZip, trackedUrl, type DialectId } from '../src/index.js';
 
 const opt = { brand, library, resolveAsset: (s: string) => s };
 const set: SegmentSet = { id: 'wealth', name: 'Wealth', locked: true, segments: [
@@ -45,11 +46,12 @@ function interpret(src: string, re: RegExp, test: (cond: string) => boolean): st
   return out + src.slice(at);
 }
 const js = (e: string) => Boolean(new Function(`return (${e})`)());
-const run: Record<'braze' | 'marketo' | 'sfmc' | 'ajo', (doc: Doc, who: Person) => Promise<string> | string> = {
+const run: Record<'braze' | 'marketo' | 'sfmc' | 'ajo' | 'klaviyo', (doc: Doc, who: Person) => Promise<string> | string> = {
   braze: (doc, who) => new Liquid().parseAndRender(compileFor(doc, 'braze', opt).html.replace(/\{\{custom_attribute\.\$\{(\w+)\}\}\}/g, '$1').replace(/\$\{(\w+)\}/g, '$1').replace(/\{\{\{set_user\w+\}\}\}/g, ''), who),
   marketo: (doc, who) => { const x = compileFor(doc, 'marketo', opt), c = x.companions[0]!; if (c.kind !== 'script_token') throw new Error(); return velocity.render(c.body, { lead: { Assets: String(who.assets), Region: who.region, Tier: who.tier, FirstName: who.first_name }, convert: { toNumber: Number } }); },
   sfmc: (doc, who) => { const val: Record<string, unknown> = { Assets: who.assets, Region: who.region, Tier: who.tier }; return interpret(compileFor(doc, 'sfmc', opt).html, /%%\[ (?:IF (?<if>.*?) THEN|ELSEIF (?<elseif>.*?) THEN|(?<else>ELSE)|ENDIF) \]%%/g, (c) => js(c.replace(/AttributeValue\("(\w+)"\)/g, (_m, k: string) => JSON.stringify(val[k])).replace(/ AND /g, ' && ').replace(/ OR /g, ' || '))); },
   ajo: (doc, who) => interpret(compileFor(doc, 'ajo', opt).html, /\{%(?:#if (?<if>.*?)|else if (?<elseif>.*?)|(?<else>else)|\/if)%\}/g, (c) => js(c.replace(/profile\.(\w+)/g, (_m, k: string) => JSON.stringify(who[k as keyof Person])).replace(/ = /g, ' == ').replace(/ and /g, ' && ').replace(/ or /g, ' || '))),
+  klaviyo: (doc, who) => interpret(compileFor(doc, 'klaviyo', opt).html, /\{% (?:if (?<if>.*?)|elif (?<elseif>.*?)|(?<else>else)|endif) %\}/g, (c) => js(c.replace(/person\|lookup:'(\w+)'/g, (_m, k: string) => JSON.stringify(who[k as keyof Person])).replace(/ and /g, ' && ').replace(/ or /g, ' || '))),
 };
 
 describe('audience logic, executed per platform', () => {
@@ -66,6 +68,22 @@ describe('audience logic, executed per platform', () => {
     expect(html('ajo')).toContain('{%#if profile.assets >= 1000000 and profile.region = "us"%}');
     expect(html('ajo')).toContain('{%= profile.person.name.firstName ?: "friend" %}');
   });
+  it('greets by name on the newer platforms, with the fallback when there is none', () => {
+    const doc = makeDoc(), e = doc.modules[0]!.rows[0]!.columns[0]!.elements[0]!;
+    if (e.type === 'text') e.content = [{ type: 'paragraph', runs: [{ text: 'Dear {{first_name|friend}},' }] }];
+    const body = (t: DialectId) => compileFor(doc, t, opt).html;
+    expect(body('klaviyo')).toContain("Dear {{ first_name|default:'friend' }},");
+    expect(body('resend')).toContain('Dear {{{contact.first_name|friend}}},');
+    const mustache = (h: string, model: Record<string, string>) => Handlebars.compile(h.replace(/\{\{\{ pm:unsubscribe \}\}\}/g, '#'))(model);
+    expect(mustache(body('postmark'), { first_name: 'Ana' })).toContain('Dear Ana,');
+    expect(mustache(body('postmark'), {})).toContain('Dear friend,');
+  });
+  it('gives every platform a working unsubscribe link, and never one of Galley’s own tags', () => {
+    const doc = makeDoc(), e = doc.modules[0]!.rows[0]!.columns[0]!.elements[0]!;
+    if (e.type === 'text') e.content = [{ type: 'paragraph', runs: [{ text: 'Unsubscribe', link: { url: '{{system.unsubscribe}}' } }, { text: ' {{first_name|friend}}' }] }];
+    for (const t of DIALECTS) { const h = compileFor(doc, t, opt).html; expect(h, t).not.toMatch(/\{\{system\.unsubscribe\}\}|(?<!\{)\{\{first_name\|friend\}\}/); expect(cheerio.load(h)('a').filter((_, a) => cheerio.load(a).text() === 'Unsubscribe').attr('href'), t).toMatch(/unsub/i); }
+  });
+  it.each(['resend', 'postmark'] as const)('%s refuses audiences instead of dropping them', (t) => expect(() => compileFor(dynamicDoc(), t, opt)).toThrow(/cannot choose between audiences/));
   it('keeps conditions out of the HTML where the platform cannot run them', () => {
     const m = compileFor(dynamicDoc(), 'marketo', opt), e = compileFor(dynamicDoc(), 'eloqua', opt);
     expect(m.html).toContain('{{my.galley_dyn_1_wealth}}');
@@ -92,6 +110,11 @@ describe('copy safety', () => {
     for (const out of [renderText(s)]) { expect(out).not.toMatch(/\{\{|\{%|%%|\$\{|#set/); expect(cheerio.load(`<p>${out}</p>`)('p').text()).toBe(s); }
   });
   it('cannot break out of a fallback literal', () => { const d = structuredClone(makeDoc()); const e = d.modules[0]!.rows[0]!.columns[0]!.elements[0]!; if (e.type === 'text') e.content = [{ type: 'paragraph', runs: [{ text: '{{first_name|x\')=%% "+1}}' }] }]; expect(compileFor(d, 'sfmc', opt).html).toContain(', "x)= +1", '); });
+});
+
+it('fills in names in plain text that someone wrote by hand', () => {
+  const doc = makeDoc(); doc.settings.plainTextOverride = 'Hi {{first_name|there}}, thank you.';
+  expect(renderEmailText(doc, opt)).toBe('Hi there, thank you.');
 });
 
 describe('tracking', () => {

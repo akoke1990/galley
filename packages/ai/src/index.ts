@@ -10,3 +10,7 @@ export * from './audiences.js';
 export * from './fix.js';
 export * from './review.js';
 export * from './guidelines.js';
+export * from './bootstrap.js';
+export * from './vision-qa.js';
+export * from './localize.js';
+export * from './variants.js';

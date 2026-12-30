@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1.7
+# Galley v3 — Production Next.js Web Application Image (@galley/web)
+
+FROM node:22-bookworm-slim AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@12.31.0 --activate
+
+# -----------------------------------------------------------------------------
+# Stage 1: Install workspace dependencies with frozen lockfile
+# -----------------------------------------------------------------------------
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY apps/api/package.json ./apps/api/
+COPY apps/mcp/package.json ./apps/mcp/
+COPY apps/web/package.json ./apps/web/
+COPY e2e/package.json ./e2e/
+COPY packages/ai/package.json ./packages/ai/
+COPY packages/ast/package.json ./packages/ast/
+COPY packages/compiler/package.json ./packages/compiler/
+COPY packages/connectors/package.json ./packages/connectors/
+COPY packages/figma-plugin/package.json ./packages/figma-plugin/
+COPY packages/governance/package.json ./packages/governance/
+COPY packages/renderer/package.json ./packages/renderer/
+
+RUN pnpm install --frozen-lockfile --filter . --filter @galley/web...
+
+# -----------------------------------------------------------------------------
+# Stage 2: Typecheck shared packages & run Next.js production build
+# -----------------------------------------------------------------------------
+FROM deps AS build
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY packages/ast ./packages/ast
+COPY packages/governance ./packages/governance
+COPY apps/web ./apps/web
+# Help is drawn from these guides.
+COPY docs/guide ./docs/guide
+
+RUN pnpm --filter @galley/web... build
+
+# -----------------------------------------------------------------------------
+# Stage 3: Hardened non-root Next.js production runtime
+# -----------------------------------------------------------------------------
+FROM node:22-bookworm-slim AS runtime
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=4700 \
+    HOSTNAME=0.0.0.0
+
+WORKDIR /app
+
+RUN groupadd --gid 10001 galley \
+ && useradd --uid 10001 --gid galley --create-home --shell /usr/sbin/nologin galley
+
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/ast ./packages/ast
+COPY --from=build /app/packages/governance ./packages/governance
+COPY --from=build /app/apps/web/node_modules ./apps/web/node_modules
+COPY --from=build /app/apps/web/package.json ./apps/web/package.json
+COPY --from=build /app/apps/web/next.config.ts ./apps/web/next.config.ts
+COPY --from=build /app/apps/web/.next ./apps/web/.next
+COPY --from=build /app/apps/web/public ./apps/web/public
+COPY --from=build /app/docs/guide ./docs/guide
+
+RUN rm -rf /app/packages/*/test \
+ && mkdir -p /app/apps/web/.next/cache \
+ && chown -R galley:galley /app/apps/web/.next/cache
+
+WORKDIR /app/apps/web
+USER galley
+EXPOSE 4700
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4700) + '/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+
+# Bind 0.0.0.0 explicitly so Caddy reaches the container over the private proxy network.
+CMD ["./node_modules/.bin/next", "start", "-H", "0.0.0.0", "-p", "4700"]

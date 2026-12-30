@@ -23,7 +23,7 @@ test('previews switch size and dark mode, and the frame never runs scripts', asy
 });
 test('a second editor is told about a newer version instead of overwriting it', async ({ as }) => {
   const one = await as('marketer'), id = await fresh(one, 'Conflict test'), two = await as('lead'); await two.goto(`/emails/${id}`); await expect(two.getByLabel('Subject line')).toBeVisible();
-  await fillLine(one, one.getByLabel('Subject line'), 'First editor'); await fillLine(two, two.getByLabel('Subject line'), 'Second editor'); await expect(two.getByText('Someone saved a newer version')).toBeVisible(); await two.getByRole('button', { name: 'Load their version' }).click(); await expect(two.getByLabel('Subject line')).toHaveValue('First editor');
+  await fillLine(one, one.getByLabel('Subject line'), 'First editor'); const line = two.getByLabel('Subject line'); await line.fill('Second editor'); await line.press('Enter'); await expect(two.getByText('Someone saved a newer version')).toBeVisible(); await expect(two.getByText('Saved now: “First editor”')).toBeVisible(); await expect(line).toHaveValue('Second editor'); await two.getByRole('button', { name: 'Load their version' }).click(); await expect(line).toHaveValue('First editor');
 });
 test('people see only what their role and library allow', async ({ as }) => {
   const v = await as('viewer'); await v.goto('/'); await expect(v.getByRole('heading', { name: 'Campaigns' })).toBeVisible(); await expect(v.getByRole('link', { name: 'New campaign' })).toHaveCount(0); await expect(v.getByRole('link', { name: 'Brand Books' })).toHaveCount(0);

@@ -7,17 +7,17 @@ import type { Edits } from './workspace.js';
 type Item = PlaceView & { problem?: string };
 interface Base { lang: string; brand: BrandBook; round: number; copy: Item[]; email?: string }
 interface ProposeMeta extends Base { instruction: string; styles: { ref: string; name: string; property: Edits['edits'][number]['property']; current: string; options: { value: string; name: string }[] }[]; modules: { ref: string; name: string; canMove: boolean; canRemove: boolean }[]; add: { key: string; name: string }[] }
-const HELP = 'The built-in sample writer follows fixed instructions only: shorten, make plainer, replace "x" with "y", set the subject, headline or button to "x", add, remove or move a named module, and change a background to a named color. Connect a model in Settings for anything else.';
+const HELP = 'The built-in sample writer follows fixed instructions only: shorten, make plainer, replace "x" with "y", set the subject, headline or button to "x", add, remove or move a named module, and change a background to a named color. Add a model under Connections > Draft writer for anything else.';
 const cap = (s: string) => s.replace(/^\p{Ll}/u, (c) => c.toUpperCase()), esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const swap = (s: string, from: string, to: string) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc(from).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), (m) => (/^\p{Lu}/u.test(m) ? cap(to) : to));
 const PLAIN: [string, string][] = [['in order to', 'to'], ['prior to', 'before'], ['utilize', 'use'], ['leverage', 'use'], ['assistance', 'help'], ['commence', 'start'], ['purchase', 'buy'], ['additional', 'more'], ['regarding', 'about'], ['approximately', 'about'], ['subsequently', 'later'], ['facilitate', 'help'], ['receive', 'get'], ['require', 'need'], ['at this time', 'now'], ['due to the fact that', 'because']];
-/** Cuts at a sentence, then a clause, never inside a word, link or tag. Returns the text unchanged when there is no safe place. */
-export function shorten(s: string, max: number): string {
+/** Cuts at a sentence, then a clause, never inside a word, link or tag. Returns the text unchanged when there is no safe place. With no limit to meet, `gently` cuts only where a whole sentence is left. */
+export function shorten(s: string, max: number, gently = false): string {
   if (/\n/.test(s) || /^- |\]\(/.test(s)) return s;
   const parts = s.split(/(?<=[.!?])\s+/); let out = '';
   for (const p of parts) { if (`${out} ${p}`.trim().length > max) break; out = `${out} ${p}`.trim(); }
   if (out) return out;
-  const cut = s.slice(0, max + 1), at = Math.max(...[', ', '; ', ' and ', ' or ', ' so ', ' with '].map((x) => cut.lastIndexOf(x))); if (at > 8) return `${s.slice(0, at).trim()}${/[.!?]$/.test(s) ? '.' : ''}`.slice(0, max);
+  const cut = s.slice(0, max + 1), at = Math.max(...[', ', '; ', ' and ', ' or ', ' so ', ...(gently ? [] : [' with '])].map((x) => cut.lastIndexOf(x))); if (gently && s.slice(0, Math.max(at, 0)).split(' ').length < 5) return s; if (at > 8) return `${s.slice(0, at).trim()}${/[.!?]$/.test(s) ? '.' : ''}`.slice(0, max);
   const word = cut.lastIndexOf(' '); if (word <= 8) return s;
   const kept = s.slice(0, word).replace(/\s+(?:a|an|the|of|to|for|with|and|or|in|on|your)$/i, '').replace(/[,;:]$/, ''); return /\w$/.test(kept) && /[.!?]$/.test(s) && kept.length < max ? `${kept}.` : kept;
 }
@@ -36,7 +36,7 @@ function propose(m: ProposeMeta): Edits {
   const tight = /\b(?:short(?:en|er)|tight(?:en|er)|trim|cut|concise|briefer)\b/.test(low), simple = /\b(?:plain(?:er)?|simpler?|simplify|clear(?:er)?|jargon)\b/.test(low);
   if (tight || simple) {
     const n = edits.length;
-    for (const c of text) { let t = c.current; if (simple) t = shouting(plainer(t, m.brand)); if (tight && (c.kind === 'text' || c.kind === 'setting') && t.length > 45) t = shorten(t, Math.max(30, Math.floor(t.length * 0.65))); if (t !== c.current) edits.push(edit('rewrite', c.ref, t, tight ? 'Shorter, cut at a natural break.' : 'Plainer words.')); }
+    for (const c of text) { let t = c.current; if (simple) t = shouting(plainer(t, m.brand)); if (tight && (c.kind === 'text' || c.kind === 'setting') && t.length > 45) t = shorten(t, Math.max(30, Math.floor(t.length * 0.65)), true); if (t !== c.current) edits.push(edit('rewrite', c.ref, t, tight ? 'Shorter, cut at a natural break.' : 'Plainer words.')); }
     if (edits.length === n) cannot.push(tight ? 'The sample writer found nothing it could shorten without losing meaning.' : 'The sample writer found no words on its plain-language list.');
   }
   for (const part of low.split(/[.;\n]|\band then\b|,? and (?=add|remove|delete|move)/)) {
@@ -80,11 +80,11 @@ function fix(m: Base): Edits {
 const OPENERS = ['Your goals come first.', 'Go at the pace that suits you.', 'Bring the questions on your mind.', 'Think about your next step.'];
 /** Adds a neutral opening sentence, so every fact stays as it was. It knows nothing about an audience, and leaves copy a person already wrote for one. */
 function audiences(m: Base & { audiences: { name: string; fallback: boolean }[] }): Edits {
-  if (!/^en/i.test(m.lang)) return { edits: m.copy.map((c) => edit('rewrite', c.ref, c.current, 'Unchanged.')), cannot: ['The built-in sample writer writes audience versions in English only. Connect a model in Settings for other languages.'] };
+  if (!/^en/i.test(m.lang)) return { edits: m.copy.map((c) => edit('rewrite', c.ref, c.current, 'Unchanged.')), cannot: ['The built-in sample writer writes audience versions in English only. Add a model under Connections > Draft writer for other languages.'] };
   return { edits: m.copy.map((c) => {
     const n = m.audiences.findIndex((a) => a.name === c.audience), text = `${OPENERS[n % OPENERS.length]} ${c.current}`, own = c.base !== undefined && c.base !== c.current;
     return m.audiences[n]?.fallback || own || c.kind !== 'text' || !/[.!?]$/.test(c.current) || /\n|^(?:Hello|Hi|Dear)\b/.test(c.current) || (c.maxChars && text.length > c.maxChars) ? edit('rewrite', c.ref, c.current, 'Unchanged.') : edit('rewrite', c.ref, text, 'A different opening sentence. Facts unchanged.');
-  }), cannot: ['The built-in sample writer adds an opening sentence only, and leaves copy already written for an audience. It does not tailor the message to who the audience is. Connect a model in Settings for that.'] };
+  }), cannot: ['The built-in sample writer adds an opening sentence only, and leaves copy already written for an audience. It does not tailor the message to who the audience is. Add a model under Connections > Draft writer for that.'] };
 }
 
 function guidelines(text: string): GuidelineItems {

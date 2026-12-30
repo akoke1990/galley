@@ -9,6 +9,17 @@ The most useful contribution is trying a connector against a real vendor test ac
 
 Describe other products' behavior in your own words. Do not copy their code, text or branding.
 
+## Running browser tests side by side
+
+The browser tests have a database, ports and storage of their own. Give each run a slot from 1 to 5 and it gets another set, so you can run several files at once or test two copies of Galley:
+
+```sh
+pnpm --filter @galley/web build
+GALLEY_E2E_SLOT=1 pnpm --filter @galley/e2e exec playwright test --project=app --no-deps builder.spec.ts
+```
+
+Each run erases its own test database first. It never touches the demo company.
+
 ## Changing the guide
 
 The pages in `docs/guide` are also the app's **Help**. Write for people who use Galley, not people who build it. Put button names in **bold** exactly as they appear on screen: a test fails if a name, link or picture doesn't exist.

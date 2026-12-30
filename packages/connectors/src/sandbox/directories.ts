@@ -30,7 +30,7 @@ export function googleDirectoryRoutes(a: FastifyInstance, st: State): void {
     (st.extra.requests ??= []).push({ fields });
     const wanted = /users\(([^)]*)\)/.exec(fields)?.[1]?.split(','), all = [...st.items.values()], at = Number(q.pageToken ?? 0), size = 3;
     const cut = (p: Obj) => (wanted ? Object.fromEntries(wanted.map((f) => f.split('/')).filter(([k]) => p[k!] !== undefined).map(([k, sub]) => [k!, sub ? { [sub]: p[k!][sub] } : p[k!]])) : p);
-    return { ...(at + size < all.length ? { nextPageToken: String(at + size) } : {}), users: all.slice(at, at + size).map(cut) };
+    return { ...(!fields || /(?:^|,)kind(?:,|$)/.test(fields) ? { kind: 'admin#directory#users' } : {}), ...(at + size < all.length ? { nextPageToken: String(at + size) } : {}), users: all.slice(at, at + size).map(cut) };
   });
   a.post<{ Body: Obj }>('/_person', async (r) => { const p = r.body, k = String(p.employeeId); delete p.employeeId; st.items.set(k, { ...(st.items.get(k) ?? { id: `1000000000000000${k}`, suspended: false, archived: false, isMailboxSetup: true }), ...p }); return { ok: true }; });
   a.post<{ Body: Obj }>('/_remove', async (r) => { st.items.delete(String(r.body.employeeId)); return { ok: true }; });
@@ -64,7 +64,7 @@ export function entraRoutes(a: FastifyInstance, st: State): void {
     if (!tokens.has((r.headers.authorization ?? '').replace(/^Bearer /, ''))) return rep.code(401).send({ error: { code: 'InvalidAuthenticationToken' } });
     const fields = String(r.query.$select ?? DEFAULTS.join(',')).split(','), all = [...st.items.values()], at = Number(r.query.$skiptoken ?? 0), size = 3; (st.extra.requests ??= []).push({ fields });
     const next = new URLSearchParams({ $select: fields.join(','), $skiptoken: String(at + size) });
-    return { '@odata.context': 'sandbox', ...(at + size < all.length ? { '@odata.nextLink': `http://${r.headers.host}${SANDBOX_ENTRA.path}/v1.0/users?${next}` } : {}), value: all.slice(at, at + size).map((p) => Object.fromEntries(fields.filter((f) => f in p).map((f) => [f, p[f]]))) };
+    return { '@odata.context': `https://graph.microsoft.com/v1.0/$metadata#users(${fields.join(',')})`, ...(at + size < all.length ? { '@odata.nextLink': `http://${r.headers.host}${SANDBOX_ENTRA.path}/v1.0/users?${next}` } : {}), value: all.slice(at, at + size).map((p) => Object.fromEntries(fields.filter((f) => f in p).map((f) => [f, p[f]]))) };
   });
   a.get<{ Params: { tid: string } }>('/:tid/discovery/v2.0/keys', async (r, rep) => (r.params.tid === SANDBOX_ENTRA.directoryId ? { keys: [{ ...keys.publicKey.export({ format: 'jwk' }), kid, use: 'sig', alg: 'RS256' }] } : rep.code(404).send({ error: 'unknown directory' })));
   /** What Outlook would hand to the add-in for the person signed in to it. */
@@ -97,4 +97,204 @@ window.OfficeRuntime={auth:{getAccessToken:function(){return realFetch('${SANDBO
 el('new').onclick=function(){own='<p class="own">Signature saved in Outlook itself</p>';el('body').innerHTML='<p>Hello,</p>'+own;el('status').textContent='Asking Galley\\u2026';handlers.onNewMessage({completed:function(){el('status').textContent=own?'Finished. The message keeps the signature saved in Outlook.':'Finished. The company signature is in the message.'}})}})();
 </script><script src="${esc(script.href)}"></script></body></html>`;
   });
+}
+
+// ---------- Workday Workers REST API ----------
+export const SANDBOX_WORKDAY = { tenant: 'acme', accessToken: 'sandbox-workday-token' } as const;
+
+export function workdayRoutes(a: FastifyInstance, st: State): void {
+  for (const p of SANDBOX_STAFF) {
+    st.items.set(p.employeeId, {
+      id: p.employeeId,
+      descriptor: `${p.preferredName || p.firstName} ${p.lastName}`,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      preferredName: p.preferredName,
+      primaryWorkEmail: p.workEmail,
+      businessTitle: p.jobTitleName,
+      supervisoryOrganization: { descriptor: p.departmentName },
+      division: { descriptor: p.divisionName },
+      location: { descriptor: p.locationName },
+      primaryWorkPhone: p.workPhone,
+      mobilePhone: p.mobilePhone,
+      isActive: p.status !== 'Inactive',
+      workerStatus: { descriptor: p.status },
+      // Sensitive fields that Galley must NEVER read into HrPerson.
+      salary: '145000 USD',
+      payRate: p.payRate,
+      ssn: p.ssn,
+      nationalId: p.nationalId,
+      dateOfBirth: p.birthDate,
+      birthDate: p.birthDate,
+      homeAddress: p.addressLine1,
+      homePhone: p.homePhone,
+      personalEmail: p.homeEmail,
+      costCenter: 'CC-91',
+    });
+  }
+  a.addHook('preHandler', async (r, rep) => {
+    if (r.url.includes('/_')) return;
+    if (r.headers.authorization !== `Bearer ${SANDBOX_WORKDAY.accessToken}`) {
+      return rep.code(401).send({ error: 'Invalid Workday Bearer token.' });
+    }
+  });
+  a.get<{ Params: { tenant: string }; Querystring: Obj }>('/ccx/api/v1/:tenant/workers', async (r, rep) => {
+    if (r.params.tenant !== SANDBOX_WORKDAY.tenant) {
+      return rep.code(404).send({ error: `Unknown Workday tenant: ${r.params.tenant}` });
+    }
+    const q = r.query;
+    const rawLimit = Number(q.limit ?? 100);
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 100, 4));
+    const offset = Math.max(0, Number(q.offset ?? 0));
+    const all = [...st.items.values()];
+    (st.extra.requests ??= []).push({ tenant: r.params.tenant, limit, offset });
+    return { total: all.length, data: all.slice(offset, offset + limit) };
+  });
+  a.post<{ Body: Obj }>('/_person', async (r) => {
+    const p = r.body, k = String(p.id ?? p.employeeId);
+    st.items.set(k, { ...(st.items.get(k) ?? { id: k, isActive: true, workerStatus: { descriptor: 'Active' } }), ...p, id: k });
+    return { ok: true };
+  });
+  a.post<{ Body: Obj }>('/_remove', async (r) => { st.items.delete(String(r.body.id ?? r.body.employeeId)); return { ok: true }; });
+}
+
+// ---------- Rippling Platform API ----------
+export const SANDBOX_RIPPLING = { apiToken: 'sandbox-rippling-token' } as const;
+
+export function ripplingRoutes(a: FastifyInstance, st: State): void {
+  for (const p of SANDBOX_STAFF) {
+    const id = `rip_${p.employeeId}`;
+    st.items.set(id, {
+      id,
+      displayName: `${p.preferredName || p.firstName} ${p.lastName}`,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      preferredName: p.preferredName,
+      workEmail: p.workEmail,
+      title: p.jobTitleName,
+      department: { id: `dept_${p.departmentName.toLowerCase().replace(/\s+/g, '_')}`, name: p.departmentName },
+      division: { name: p.divisionName },
+      workLocation: { name: p.locationName },
+      workPhone: p.workPhone,
+      mobilePhone: p.mobilePhone,
+      employmentState: p.status === 'Inactive' ? 'TERMINATED' : 'ACTIVE',
+      // Sensitive fields that Galley must NEVER read into HrPerson.
+      salary: '145000 USD',
+      compensation: { base: 145000, currency: 'USD' },
+      ssn: p.ssn,
+      dateOfBirth: p.birthDate,
+      homeAddress: { streetLine1: p.addressLine1, city: p.city, country: p.country },
+      personalEmail: p.homeEmail,
+      personalPhone: p.homePhone,
+    });
+  }
+  a.addHook('preHandler', async (r, rep) => {
+    if (r.url.includes('/_')) return;
+    if (r.headers.authorization !== `Bearer ${SANDBOX_RIPPLING.apiToken}`) {
+      return rep.code(401).send({ detail: 'Invalid Rippling API token.' });
+    }
+  });
+  a.get<{ Querystring: Obj }>('/platform/api/employees', async (r) => {
+    const q = r.query;
+    const rawLimit = Number(q.limit ?? 100);
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 100, 4));
+    const at = Math.max(0, Number(q.offset ?? 0));
+    (st.extra.requests ??= []).push({ limit, offset: at });
+    return [...st.items.values()].slice(at, at + limit);
+  });
+  a.post<{ Body: Obj }>('/_person', async (r) => {
+    const p = r.body, k = String(p.id);
+    st.items.set(k, { ...(st.items.get(k) ?? { id: k, employmentState: 'ACTIVE' }), ...p, id: k });
+    return { ok: true };
+  });
+  a.post<{ Body: Obj }>('/_remove', async (r) => { st.items.delete(String(r.body.id)); return { ok: true }; });
+}
+
+// ---------- Okta Directory Users API ----------
+export const SANDBOX_OKTA = { apiToken: 'sandbox-okta-ssws-token' } as const;
+
+export function oktaRoutes(a: FastifyInstance, st: State): void {
+  for (const p of SANDBOX_STAFF) {
+    const id = `00u${p.employeeId.padStart(12, '0')}`;
+    const useFallbackName = p.employeeId === '104';
+    const useOrgFallback = p.employeeId === '111';
+    st.items.set(id, {
+      id,
+      status: p.status === 'Inactive' ? 'DEPROVISIONED' : 'ACTIVE',
+      profile: {
+        ...(useFallbackName ? {} : { displayName: `${p.preferredName || p.firstName} ${p.lastName}` }),
+        firstName: p.firstName,
+        lastName: p.lastName,
+        email: p.workEmail,
+        login: p.workEmail,
+        title: p.jobTitleName,
+        department: p.departmentName,
+        city: useOrgFallback ? '' : p.locationName,
+        organization: useOrgFallback ? 'Acme Remote' : 'Acme Global Financial',
+        primaryPhone: p.workPhone,
+        mobilePhone: p.mobilePhone,
+        // Sensitive fields that Galley must NEVER read into HrPerson.
+        secondEmail: p.homeEmail,
+        streetAddress: p.addressLine1,
+        salary: '145000 USD',
+        ssn: p.ssn,
+        dateOfBirth: p.birthDate,
+        homeAddress: p.addressLine1,
+        homePhone: p.homePhone,
+        costCenter: 'CC-91',
+      },
+    });
+  }
+  // Add a suspended user to verify SUSPENDED -> active: false alongside DEPROVISIONED.
+  st.items.set('00u000000000113', {
+    id: '00u000000000113',
+    status: 'SUSPENDED',
+    profile: {
+      displayName: 'Soren Lindqvist',
+      firstName: 'Soren',
+      lastName: 'Lindqvist',
+      email: 'soren.lindqvist@acme.example',
+      login: 'soren.lindqvist@acme.example',
+      title: 'Risk Officer',
+      department: 'Legal and Compliance',
+      city: 'Stockholm',
+      organization: 'Acme Global Financial',
+      primaryPhone: '+46 8 555 0113',
+      mobilePhone: '+46 70 555 0113',
+      salary: '160000 USD',
+      ssn: '000-00-0000',
+      dateOfBirth: '1984-05-17',
+      homeAddress: '14 Private Lane',
+    },
+  });
+
+  a.addHook('preHandler', async (r, rep) => {
+    if (r.url.includes('/_')) return;
+    if (r.headers.authorization !== `SSWS ${SANDBOX_OKTA.apiToken}`) {
+      return rep.code(401).send({ errorCode: 'E0000011', errorSummary: 'Invalid token provided' });
+    }
+  });
+  a.get<{ Querystring: Obj }>('/api/v1/users', async (r, rep) => {
+    const q = r.query;
+    const rawLimit = Number(q.limit ?? 200);
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 200, 4));
+    const at = Math.max(0, Number(q.after ?? 0));
+    // Like Okta, it lists deactivated accounts only when the filter asks for them.
+    const filter = String(q.filter ?? ''), gone = /status eq "DEPROVISIONED"/.test(filter), all = [...st.items.values()].filter((u) => (u.status === 'DEPROVISIONED') === gone);
+    (st.extra.requests ??= []).push({ limit, after: at, ...(filter ? { filter } : {}) });
+    const slice = all.slice(at, at + limit), same = filter ? `&filter=${encodeURIComponent(filter)}` : '';
+    const selfLink = `<http://${r.headers.host}/okta/api/v1/users?limit=${limit}${same}>; rel="self"`;
+    const nextLink = at + limit < all.length
+      ? `, <http://${r.headers.host}/okta/api/v1/users?after=${at + limit}&limit=${limit}${same}>; rel="next"`
+      : '';
+    rep.header('link', `${selfLink}${nextLink}`);
+    return slice;
+  });
+  a.post<{ Body: Obj }>('/_person', async (r) => {
+    const p = r.body, k = String(p.id);
+    const have = st.items.get(k);
+    st.items.set(k, { ...(have ?? { id: k, status: 'ACTIVE', profile: {} }), ...p, id: k, profile: { ...(have?.profile ?? {}), ...(p.profile ?? {}) } });
+    return { ok: true };
+  });
+  a.post<{ Body: Obj }>('/_remove', async (r) => { st.items.delete(String(r.body.id)); return { ok: true }; });
 }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import * as cheerio from 'cheerio';
 import { sha256, type Doc } from '@galley/ast';
 import { GalleyError, authorize, can, type Actor } from '@galley/governance';
@@ -6,7 +6,7 @@ import { renderSignature } from '@galley/compiler';
 import { ConnectorError, SANDBOX_ENTRA, mailboxConnector, type MailboxConnector } from '@galley/connectors';
 import type { Deps } from '../deps.js';
 import { t, type Db, type Tx } from '../db/index.js';
-import type { MailSystem, OutlookSettings, ResultStatus, RolloutAudience } from '../db/signatures.js';
+import type { MailSystem, OutlookSettings, ResultStatus, RolloutAudience, SavedAlias } from '../db/signatures.js';
 import { decrypt, encrypt } from '../crypto.js';
 import { audit } from './audit.js';
 import { settingsOf } from './employees.js';
@@ -40,6 +40,9 @@ export type OutlookState = 'none' | 'ready' | 'fetched' | 'older' | 'design' | '
 export interface GmailStatus { state: MailboxState; written_at: Date | null; restorable: boolean }
 export interface OutlookStatus { state: OutlookState; offered_at: Date | null; fetched_at: Date | null; fetched_with: string | null; offered: boolean }
 export interface Held { reason: string; people: number; system: MailSystem | null; signature: string | null }
+type Send = 'pilot' | 'everyone' | 'scheduled';
+/** What a schedule may replace: nothing yet, or Galley's own signature gone out of date. Never one that was undone, stopped or changed by its owner. */
+export const isLate = (gmail: GmailStatus | null, outlook: OutlookStatus | null): boolean => (!!gmail && ['none', 'design', 'details', 'dates'].includes(gmail.state)) || (!!outlook && ['none', 'design'].includes(outlook.state));
 interface Systems { google: { conn: ConnectionRow; box: MailboxConnector } | null; google_problem: string | null; microsoft: OutlookSettings | null }
 
 export class RolloutService {
@@ -68,8 +71,9 @@ export class RolloutService {
    * Each signature is judged once per mail system, so a pilot that worked in Gmail says nothing about Outlook, and a problem
    * in one does not stop the other. Whoever cannot be reached is held back by name of the reason, never dropped quietly.
    */
-  private async check(tx: Tx, actor: Actor, audience: 'pilot' | 'everyone', o: { connectionId?: string | undefined; only?: string[] | undefined }, strict: boolean) {
-    const sys = await this.systems(tx, actor.tenantId, o.connectionId), all = (await this.signatures.place(tx, actor.tenantId)).filter((x) => !x.person.left && (audience === 'everyone' || x.row.pilot)), targets = all.filter((x) => x.email && (!o.only?.length || o.only.includes(x.email.id)));
+  private async check(tx: Tx, actor: Actor, audience: Send, o: { connectionId?: string | undefined; only?: string[] | undefined }, strict: boolean) {
+    const sys = await this.systems(tx, actor.tenantId, o.connectionId), all = (await this.signatures.place(tx, actor.tenantId)).filter((x) => !x.person.left && (audience !== 'pilot' || x.row.pilot));
+    const late = audience === 'scheduled' ? new Set((await this.states(actor, all, o.connectionId, tx)).people.filter((p) => (p.x.person.mail.system === 'google' ? isLate(p.gmail, null) : isLate(null, p.outlook))).map((p) => p.x.row.id)) : null, targets = all.filter((x) => x.email && (!o.only?.length || o.only.includes(x.email.id)) && (!late || late.has(x.row.id)));
     const held: Held[] = [], go: { x: Placed; system: MailSystem; release: Release }[] = [], releases = new Map<string, Release | string>(), hold = (people: number, reason: string, system: MailSystem | null = null, signature: string | null = null) => { if (people) held.push({ reason, people, system, signature }); };
     const unknown = targets.filter((x) => !x.person.mail.system); hold(unknown.length, 'Galley does not know whether they use Google or Microsoft 365.');
     for (const system of ['google', 'microsoft'] as const) {
@@ -80,7 +84,7 @@ export class RolloutService {
         // A preview must leave nothing behind, so the check runs in a step of its own that is undone.
         if (!releases.has(id)) try { releases.set(id, strict ? await this.signatures.release(tx, actor, id) : await this.dry(tx, (x) => this.signatures.release(x, actor, id))); } catch (e) { if (!(e instanceof GalleyError)) throw e; releases.set(id, e.message); }
         const r = releases.get(id)!; if (typeof r === 'string') { hold(people.length, r, system, name); continue; }
-        if (audience === 'everyone') { const why = await this.untried(tx, actor, system, r, sys, all); if (why) { hold(people.length, why, system, name); continue; } }
+        if (audience !== 'pilot') { const why = await this.untried(tx, actor, system, r, sys, all); if (why) { hold(people.length, why, system, name); continue; } }
         const max = system === 'google' ? sys.google!.box.maxChars : OUTLOOK_MAX_CHARS, drawn = people.map((x) => ({ x, html: renderSignature(r.doc, asSigner(x.person), today(), releaseOptions(r, this.d.env.API_URL)).html }));
         if (!(system === 'google' ? this.mayUseLocal(sys.google!.conn) : isSandboxOutlook(this.d.env, sys.microsoft!)) && drawn.some((x) => localImages(x.html, this.d.env.API_URL))) { hold(people.length, localRefusal().message, system, name); continue; }
         const long = drawn.filter((x) => x.html.length > max); hold(long.length, `Longer than the ${max.toLocaleString('en-US')} characters ${SYSTEM_NAME[system]} accepts. Shorten their details or the design.`, system, name);
@@ -104,13 +108,13 @@ export class RolloutService {
   }
 
   // ---------- Starting ----------
-  async start(actor: Actor, audience: 'pilot' | 'everyone', o: { connectionId?: string | undefined; only?: string[] | undefined } = {}): Promise<Rollout & { held: Held[] }> {
+  async start(actor: Actor, audience: Send, o: { connectionId?: string | undefined; only?: string[] | undefined; includeAliases?: boolean | undefined } = {}): Promise<Rollout & { held: Held[] }> {
     authorize(actor, 'signature.rollout'); let held: Held[] = [];
     const r = await this.begin(actor, audience, async (tx) => {
       const p = await this.check(tx, actor, audience, o, true); held = p.held;
       const why = p.held.find((h) => h.signature) ?? p.held[0];
-      if (!p.go.length) throw new GalleyError('RELEASE_BLOCKED', why ? `${why.signature ? `${why.signature}: ` : ''}${why.reason}` : audience === 'pilot' ? 'Nobody in the pilot group has a signature assigned. Choose a few people first.' : 'Nobody has a signature assigned yet.', { reasons: p.held });
-      return { connectionId: p.go.some((x) => x.system === 'google') ? p.sys.google!.conn.id : null, people: p.go.map((x) => ({ employeeId: x.x.row.id, system: x.system, releaseId: x.release.id })) };
+      if (!p.go.length) throw new GalleyError('RELEASE_BLOCKED', why ? `${why.signature ? `${why.signature}: ` : ''}${why.reason}` : audience === 'pilot' ? 'Nobody in the pilot group has a signature assigned. Choose a few people first.' : audience === 'scheduled' ? 'Everyone is up to date.' : 'Nobody has a signature assigned yet.', { reasons: p.held });
+      return { connectionId: p.go.some((x) => x.system === 'google') ? p.sys.google!.conn.id : null, includeAliases: Boolean(o.includeAliases), people: p.go.map((x) => ({ employeeId: x.x.row.id, system: x.system, releaseId: x.release.id })) };
     });
     return { ...r, held };
   }
@@ -140,14 +144,15 @@ export class RolloutService {
     if (system === 'google' ? !sys.google : !sys.microsoft) throw new GalleyError('INVALID_STATE', system === 'google' ? sys.google_problem! : 'The Outlook add-in is not set up yet.');
     return { sys, service: system === 'google' ? serviceOf(sys.google!.conn) : outlookService(sys.microsoft!) };
   }
-  private async begin(actor: Actor, audience: RolloutAudience, choose: (tx: Tx) => Promise<{ connectionId: string | null; people: { employeeId: string; system: MailSystem; releaseId: string | null }[] }>): Promise<Rollout> {
+  private async begin(actor: Actor, audience: RolloutAudience, choose: (tx: Tx) => Promise<{ connectionId: string | null; includeAliases?: boolean; people: { employeeId: string; system: MailSystem; releaseId: string | null }[] }>): Promise<Rollout> {
     const r = await this.d.db.transaction(async (tx) => {
       // One at a time per company, so two rollouts cannot write to the same mailbox in turns.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`rollout:${actor.tenantId}`}, 0))`);
       if ((await tx.select({ id: t.signatureRollouts.id }).from(t.signatureRollouts).where(and(eq(t.signatureRollouts.tenantId, actor.tenantId), eq(t.signatureRollouts.status, 'running')))).length) throw new GalleyError('INVALID_STATE', 'Another rollout is still running. Wait until it has finished.');
-      const { connectionId, people } = await choose(tx), [row] = await tx.insert(t.signatureRollouts).values({ tenantId: actor.tenantId, connectionId, audience, createdBy: actor.userId }).returning();
+      const { connectionId, includeAliases = false, people } = await choose(tx), [row] = await tx.insert(t.signatureRollouts).values({ tenantId: actor.tenantId, connectionId, audience, includeAliases, createdBy: actor.userId }).returning();
       for (let i = 0; i < people.length; i += 1000) await tx.insert(t.signatureResults).values(people.slice(i, i + 1000).map((p) => ({ rolloutId: row!.id, ...p })));
-      await audit(tx, actor, `signature.${audience === 'restore' ? 'restore_started' : audience === 'check' ? 'check_started' : 'rollout_started'}`, { type: 'rollout', id: row!.id }, { audience, connectionId, google: people.filter((p) => p.system === 'google').length, microsoft: people.filter((p) => p.system === 'microsoft').length, releases: [...new Set(people.map((p) => p.releaseId).filter(Boolean))] });
+      // The log says when it was the schedule and not the person whose schedule it is.
+      await audit(tx, audience === 'scheduled' ? { ...actor, via: 'service', clientName: 'signature schedule' } : actor, `signature.${audience === 'restore' ? 'restore_started' : audience === 'check' ? 'check_started' : 'rollout_started'}`, { type: 'rollout', id: row!.id }, { audience, connectionId, ...(includeAliases ? { includeAliases: true } : {}), google: people.filter((p) => p.system === 'google').length, microsoft: people.filter((p) => p.system === 'microsoft').length, releases: [...new Set(people.map((p) => p.releaseId).filter(Boolean))] });
       return row!;
     });
     await this.queue(r.id); return r;
@@ -215,13 +220,13 @@ export class RolloutService {
     const [have] = await db.select().from(t.signatureMailboxes).where(mine), now = new Date();
     if (r.audience === 'restore') {
       if (!have || have.original === null) return skip('There is no earlier signature to put back.');
-      const original = decrypt(have.original, env.SECRET_KEY), there = fingerprint((await box.read(x.row.email)).html);
+      const note = await this.restoreAliases(box, x.row.email, have), original = decrypt(have.original, env.SECRET_KEY), there = fingerprint((await box.read(x.row.email)).html);
       // Someone who has written their own since keeps it. Putting the older one back would destroy the only copy of the newer.
-      if (there !== have.storedPrint && there !== fingerprint(original)) { await db.update(t.signatureMailboxes).set({ drifted: true, checkedAt: now }).where(mine); return skip('Left alone: this signature was changed in the mailbox after Galley wrote it.'); }
+      if (there !== have.storedPrint && there !== fingerprint(original)) { await db.update(t.signatureMailboxes).set({ drifted: true, checkedAt: now }).where(mine); return skip(['Left alone: this signature was changed in the mailbox after Galley wrote it.', note].filter(Boolean).join(' ')); }
       await box.write(x.row.email, original);
       // The mailbox holds it again, so Galley has no reason to keep a copy. The next rollout makes a fresh one.
       await db.update(t.signatureMailboxes).set({ original: null, originalAt: null, releaseId: null, sentHash: null, storedPrint: null, appliedAt: null, drifted: false, restoredAt: now }).where(mine);
-      return { status: 'done', message: null };
+      return { status: 'done', message: note };
     }
     if (r.audience === 'check') {
       if (!have?.storedPrint) return skip('Galley has not set a signature here.');
@@ -240,11 +245,45 @@ export class RolloutService {
       // Someone may have written their own since. That is what they would want back, so it is kept in place of the older one.
       // Galley's own signature is never taken for theirs, also when a server stopped after writing and before noting it.
       const { html } = await box.read(x.row.email), there = fingerprint(html);
-      if (![have.storedPrint, fingerprint(s.html), fingerprint(decrypt(have.original, env.SECRET_KEY))].includes(there)) await db.update(t.signatureMailboxes).set({ original: encrypt(html, env.SECRET_KEY), originalAt: now }).where(mine);
+      if (![have.storedPrint, fingerprint(s.html), fingerprint(decrypt(have.original, env.SECRET_KEY))].includes(there)) {
+        // Nobody is watching a schedule, so it never replaces what someone wrote.
+        if (r.audience === 'scheduled') { await db.update(t.signatureMailboxes).set({ drifted: true, checkedAt: now }).where(mine); return skip('Left alone: this signature was changed in the mailbox after Galley wrote it.'); }
+        await db.update(t.signatureMailboxes).set({ original: encrypt(html, env.SECRET_KEY), originalAt: now }).where(mine);
+      }
     }
     const stored = await box.write(x.row.email, s.html), storedPrint = fingerprint(stored.html), same = storedPrint === fingerprint(s.html);
     await db.update(t.signatureMailboxes).set({ releaseId: release.id, sentHash: sha256(s.html), storedPrint, appliedAt: now, checkedAt: now, drifted: false, restoredAt: null }).where(mine);
-    return { status: 'done', message: same ? null : 'The mail service changed what the signature says. Open this mailbox and look.' };
+    const notes = [same ? '' : 'The mail service changed what the signature says. Open this mailbox and look.', await this.writeAliases(r, box, x.row.email, s.html, have?.aliases ?? [], mine)].filter(Boolean);
+    return { status: 'done', message: notes.length ? notes.join(' ') : null };
+  }
+
+  /**
+   * The same signature on the other addresses someone sends as: every verified one when the rollout says so, and otherwise
+   * the ones Galley has written before. What was there is kept first, exactly as for the main address.
+   */
+  private async writeAliases(r: Rollout, box: MailboxConnector, email: string, html: string, kept: SavedAlias[], mine: SQL | undefined): Promise<string> {
+    if (!box.listAliases || !box.writeAlias || !(r.includeAliases || kept.length)) return '';
+    const key = this.d.env.SECRET_KEY, saved = new Map(kept.map((a) => [a.address, a])), save = (a: SavedAlias) => { saved.set(a.address, a); return this.d.db.update(t.signatureMailboxes).set({ aliases: [...saved.values()] }).where(mine); };
+    let wrote = 0, left = 0, failed = 0;
+    for (const al of (await box.listAliases(email)).filter((a) => !a.isPrimary && a.verified && (r.includeAliases || saved.has(a.address)))) try {
+      const was = saved.get(al.address), there = fingerprint(al.html), ours = !!was && [was.print, fingerprint(html), fingerprint(decrypt(was.original, key))].includes(there);
+      if (was && !ours && r.audience === 'scheduled') { left++; continue; }
+      const original = ours ? was.original : encrypt(al.html, key); await save({ address: al.address, original, print: was?.print ?? '' });
+      await save({ address: al.address, original, print: fingerprint((await box.writeAlias(email, al.address, html)).html) }); wrote++;
+    } catch (e) { if (!(e instanceof ConnectorError)) throw e; failed++; }
+    const n = (x: number) => `${x} other ${x === 1 ? 'address' : 'addresses'}`;
+    return [wrote && `Also set on ${n(wrote)} they send from.`, left && `${n(left)} left alone, because the signature there was changed by hand.`, failed && `${n(failed)} could not be changed.`].filter(Boolean).join(' ');
+  }
+  /** Puts back what each of those addresses had. An address that is gone, or was changed since, is left alone. */
+  private async restoreAliases(box: MailboxConnector, email: string, have: MailboxRow): Promise<string | null> {
+    if (!have.aliases.length || !box.listAliases || !box.writeAlias) return null;
+    const now = new Map((await box.listAliases(email)).map((a) => [a.address, a])), rest = new Map(have.aliases.map((a) => [a.address, a])); let changed = 0;
+    for (const a of have.aliases) {
+      const there = now.get(a.address), original = decrypt(a.original, this.d.env.SECRET_KEY);
+      if (there) { if ([a.print, fingerprint(original)].includes(fingerprint(there.html))) await box.writeAlias(email, a.address, original); else changed++; }
+      rest.delete(a.address); await this.d.db.update(t.signatureMailboxes).set({ aliases: [...rest.values()] }).where(eq(t.signatureMailboxes.id, have.id));
+    }
+    return changed ? `${changed} other ${changed === 1 ? 'address was' : 'addresses were'} left alone, because the signature there was changed by hand.` : null;
   }
 
   /** Outlook keeps nothing Galley could write to. This records what the add-in may have when it next asks. */
@@ -279,9 +318,9 @@ export class RolloutService {
    * How things stand for each person, in each mail system Galley has touched for them. Gmail says what was written to the
    * mailbox, Outlook what its add-in last fetched. An ended banner stays in a mailbox until the next rollout, so it is named.
    */
-  async states(actor: Actor, placed: Placed[], connectionId?: string) {
+  async states(actor: Actor, placed: Placed[], connectionId?: string, db: Db | Tx = this.d.db) {
     authorize(actor, 'signature.rollout');
-    const { db, env } = this.d, sys = await this.systems(db, actor.tenantId, connectionId), rows = await db.select().from(t.signatureMailboxes).where(eq(t.signatureMailboxes.tenantId, actor.tenantId)), of = (service: string | null) => new Map(rows.filter((m) => m.service === service).map((m) => [m.employeeId, m]));
+    const { env } = this.d, sys = await this.systems(db, actor.tenantId, connectionId), rows = await db.select().from(t.signatureMailboxes).where(eq(t.signatureMailboxes.tenantId, actor.tenantId)), of = (service: string | null) => new Map(rows.filter((m) => m.service === service).map((m) => [m.employeeId, m]));
     const inGmail = of(sys.google && serviceOf(sys.google.conn)), inOutlook = of(sys.microsoft && outlookService(sys.microsoft)), ids = [...new Set(rows.map((m) => m.releaseId).filter((x) => x !== null))], releases = new Map((ids.length ? await db.select().from(t.signatureReleases).where(inArray(t.signatureReleases.id, ids)) : []).map((r) => [r.id, r])), day = today();
     const stale = (r: Release, x: Placed) => r.emailId !== x.email?.id || r.contentHash !== x.email.contentHash;
     const gmail = (x: Placed): GmailStatus | null => {

@@ -1,8 +1,8 @@
-import { defineConfig } from '@playwright/test'; import { API, ENV, PORT, SANDBOX, WEB } from './env.js';
+import { defineConfig } from '@playwright/test'; import { API, ENV, PORT, SANDBOX, SLOT, WEB } from './env.js';
 const env = { ...(process.env as Record<string, string>), ...ENV };
 export default defineConfig({
-  testDir: 'tests', timeout: 60_000, expect: { timeout: 12_000 }, workers: 3, retries: 0, forbidOnly: true, outputDir: 'results',
-  reporter: [['list'], ['json', { outputFile: 'results.json' }]],
+  testDir: 'tests', timeout: 60_000, expect: { timeout: 12_000 }, workers: 3, retries: 0, forbidOnly: true, outputDir: SLOT ? `results/${SLOT}` : 'results',
+  reporter: [['list'], ['json', { outputFile: SLOT ? `results-${SLOT}.json` : 'results.json' }]],
   use: { baseURL: WEB, viewport: { width: 1440, height: 950 }, trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   // These two change settings for the whole company, such as requiring work accounts or publishing a mandatory module, so each runs with nothing beside it.
   projects: [

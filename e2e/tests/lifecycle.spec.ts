@@ -6,9 +6,10 @@ const details = (p: Page) => p.getByRole('complementary', { name: 'Details' });
 
 test('a. an admin changes a Brand Book rule and locks part of a module', async ({ as }) => {
   const p = await as('admin'); await p.goto('/admin/brand'); await choose(p.getByLabel('Brand Book', { exact: true }), 'Acme Wealth Management');
+  const version = Number(/Version (\d+)\./.exec((await p.getByText(/^Version \d+\./).textContent()) ?? '')![1]);
   await p.getByRole('button', { name: 'Add term' }).click(); const row = p.getByRole('group', { name: /^Term \d+$/ }).last();
   await row.getByLabel('Term', { exact: true }).fill('once in a lifetime'); await row.getByLabel('Reason').fill('Creates false urgency.');
-  await p.getByRole('button', { name: 'Save Brand Book' }).click(); await expect(p.getByText('Version 2.')).toBeVisible();
+  await p.getByRole('button', { name: 'Save Brand Book' }).click(); await expect(p.getByText(`Version ${version + 1}.`)).toBeVisible();
   await p.goto('/admin/modules/cta_band'); await p.getByRole('button', { name: 'Heading', exact: true }).click(); await p.getByLabel('Lock. Nobody can change this in a campaign.').check();
   await p.getByRole('button', { name: 'Save draft' }).click(); await expect(p.getByText('Draft of version 2.')).toBeVisible();
   await p.getByRole('button', { name: 'Publish' }).click(); await p.getByLabel('Must update before they can be reviewed').check(); await p.getByRole('dialog').getByRole('button', { name: 'Publish' }).click(); await expect(p.getByText('Version 2 is live.')).toBeVisible();
@@ -26,7 +27,9 @@ test('b2. an off-palette color, a banned phrase and a locked heading are all ref
   const r = await saved(m, () => m.getByRole('button', { name: 'Use' }).last().click()); expect(r.status()).toBe(403); expect((await r.json()).error.code).toBe("GUARDRAIL_VIOLATION");
   await expect(m.getByRole('alert').filter({ hasText: 'Not saved: this breaks a brand rule' })).toContainText('#FF00FF');
   await saved(m, () => m.getByRole('button', { name: 'Fill color: Cobalt' }).click()); await expect(m.getByText('Not saved: this breaks a brand rule')).toHaveCount(0);
-  await m.getByLabel('Button text').fill('Once in a lifetime'); await expect(m.getByText('“once in a lifetime” is not allowed. Creates false urgency.')).toBeVisible(); await fillLine(m, m.getByLabel('Button text'), 'Once in a lifetime'); await expect(m.getByRole('alert').filter({ hasText: 'once in a lifetime' })).toBeVisible();
+  const label = m.getByLabel('Button text'), was = await label.inputValue(); await label.fill('Once in a lifetime'); await expect(m.getByText('“once in a lifetime” is not allowed. Creates false urgency.')).toBeVisible(); await label.press('Enter'); await expect(m.getByRole('alert').filter({ hasText: 'once in a lifetime' })).toBeVisible();
+  // The refused words stay, and the header does not claim they are saved, until the person puts the old ones back.
+  await expect(label).toHaveValue('Once in a lifetime'); await expect(m.getByRole('status').filter({ hasText: /^Not saved$/ })).toBeVisible(); await m.getByRole('button', { name: 'Put the saved text back' }).click(); await expect(label).toHaveValue(was);
   await section(m, 'Action band').click(); await details(m).getByRole('button', { name: /Heading/ }).click(); await expect(m.getByText('An admin locked this.')).toBeVisible(); await expect(m.getByRole('textbox', { name: 'Text', exact: true })).toHaveAttribute('contenteditable', 'false');
 });
 test('b3. three audiences get their own copy', async () => {
@@ -70,7 +73,7 @@ test('f. the approved version reaches the platform and the audit trail shows the
   await admin.goto('/audit'); await admin.getByRole('button', { name: 'Verify log' }).click(); await expect(admin.getByText(/^All \d+ entries are intact\./)).toBeVisible(); expect(id).toBeTruthy();
 });
 test('an approved landing page is saved on a website as a draft', async ({ as }) => {
-  const p = await as('marketer'), page = ((await (await p.request.get('/api/v1/emails?page_size=50')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Planning review request page')!, read = async () => (await (await p.request.get(`/api/v1/emails/${page.id}`)).json()).data as { save_version: number; content_hash: string }, now = await read(), headers = { origin: WEB };
+  const p = await as('marketer'), page = ((await (await p.request.get('/api/v1/emails?q=Planning%20review%20request')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Planning review request page')!, read = async () => (await (await p.request.get(`/api/v1/emails/${page.id}`)).json()).data as { save_version: number; content_hash: string }, now = await read(), headers = { origin: WEB };
   await p.goto(`/emails/${page.id}/release`); await expect(p.getByRole('button', { name: 'Save as a draft page' })).toBeDisabled();
   expect((await p.request.post(`/api/v1/emails/${page.id}/review`, { headers, data: { save_version: now.save_version } })).status()).toBe(200);
   for (const r of ['lead', 'reviewer', 'legal'] as const) expect((await (await as(r)).request.post(`/api/v1/emails/${page.id}/review/decision`, { headers, data: { decision: 'approved', content_hash: now.content_hash } })).status()).toBe(200);

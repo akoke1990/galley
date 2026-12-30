@@ -2,13 +2,13 @@ import type { Doc } from '@galley/ast';
 import type { PolicyContext } from '@galley/governance';
 import { z } from 'zod';
 import { factsIn } from './facts.js';
-import type { LlmConfig } from './gateway.js';
+import { LlmError, type LlmConfig } from './gateway.js';
 import { passagesOf, type Passage, type Target } from './places.js';
 import { SOURCE_RULE, ask, fence, writerOf, type Writer } from './workspace.js';
 
 export const FINDING_KINDS = ['unsupported_claim', 'promissory', 'absolute', 'missing_qualifier', 'inconsistent_audiences', 'other'] as const, CONCERN = ['high', 'medium', 'low'] as const;
 export interface Finding { id: string; kind: (typeof FINDING_KINDS)[number]; concern: (typeof CONCERN)[number]; quote: string; target: Target; why: string; suggestion: string; /** The other half of a contradiction. */ compare?: { quote: string; target: Target }; /** `rule`: a fixed word list or comparison. `model`: the configured model. */ source: 'rule' | 'model' }
-export interface Review { findings: Finding[]; discarded: number; checked: number; writer: Writer; notice: string }
+export interface Review { findings: Finding[]; discarded: number; checked: number; writer: Writer; notice: string; /** Why the model read nothing. The findings then come from the word list and the comparison of figures alone. */ unreviewed?: string }
 export const REVIEW_NOTICE = 'Suggestions to help you prepare for review. Not legal advice, not an approval, and not a substitute for your legal and compliance reviewers.';
 const MAX_FINDINGS = 40, S = { type: 'string' };
 export const REVIEW_SCHEMA = { type: 'object', additionalProperties: false, required: ['findings'], properties: { findings: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['ref', 'quote', 'kind', 'concern', 'why', 'suggestion', 'compare_ref', 'compare_quote'], properties: { ref: S, quote: S, kind: { type: 'string', enum: [...FINDING_KINDS] }, concern: { type: 'string', enum: [...CONCERN] }, why: S, suggestion: S, compare_ref: S, compare_quote: S } } } } };
@@ -53,7 +53,7 @@ export function ruleFindings(list: Passage[], lang: string): Omit<Finding, 'id'>
 
 export async function reviewCopy(cfg: LlmConfig, doc: Doc, ctx: PolicyContext, o: { brief?: string; signal?: AbortSignal } = {}): Promise<Review> {
   const list = passagesOf(doc), found = ruleFindings(list, doc.lang), byRef = new Map(list.map((p) => [p.ref, p]));
-  let discarded = 0;
+  let discarded = 0, unreviewed: string | undefined;
   if (cfg.provider !== 'mock') {
     const out = await ask(cfg, { system: `You prepare marketing copy for review by a company's own legal and compliance team. You list what a careful reviewer would question. You do not approve, block or give legal advice.
 Look for: unsupported claims, promissory or absolute language, missing qualifiers or conditions, and statements that disagree between audiences.
@@ -63,7 +63,11 @@ How to answer:
 - why: one or two plain sentences. suggestion: what the writer could change or check, without new facts.
 - At most ${MAX_FINDINGS} findings, most serious first. Return none if there are none. Never say the copy is compliant or approved.
 Terms this brand already prohibits: ${ctx.brand.prohibited.map((x) => x.term).join(', ') || 'none'}.
-${SOURCE_RULE}`, before: o.brief ? fence('brief', o.brief) : '', request: { task: 'review', lang: doc.lang, passages: list.map((p) => ({ ref: p.ref, where: p.target.label, text: p.text })) }, schema: REVIEW_SCHEMA, shape: Findings, signal: o.signal });
+${SOURCE_RULE}`, before: o.brief ? fence('brief', o.brief) : '', request: { task: 'review', lang: doc.lang, passages: list.map((p) => ({ ref: p.ref, where: p.target.label, text: p.text })) }, schema: REVIEW_SCHEMA, shape: Findings, signal: o.signal }).catch((e: unknown) => {
+      // What the word list found is still true when the model can't answer.
+      if (!(e instanceof LlmError)) throw e;
+      unreviewed = e.message; return { findings: [] };
+    });
     discarded += Math.max(0, out.findings.length - MAX_FINDINGS);
     for (const f of out.findings.slice(0, MAX_FINDINGS)) {
       const at = byRef.get(f.ref), quote = at && locate(at.text, f.quote), other = f.compare_ref ? byRef.get(f.compare_ref) : undefined, second = other && locate(other.text, f.compare_quote), why = tidy(f.why);
@@ -72,5 +76,5 @@ ${SOURCE_RULE}`, before: o.brief ? fence('brief', o.brief) : '', request: { task
     }
   }
   const order = (c: Finding['concern']) => CONCERN.indexOf(c), kept = found.filter((f, i) => !found.slice(0, i).some((x) => x.target.label === f.target.label && x.kind === f.kind && x.quote === f.quote));
-  return { findings: kept.sort((a, b) => order(a.concern) - order(b.concern)).slice(0, MAX_FINDINGS * 2).map((f, n) => ({ id: `f${n + 1}`, ...f })), discarded, checked: list.length, writer: writerOf(cfg), notice: REVIEW_NOTICE };
+  return { findings: kept.sort((a, b) => order(a.concern) - order(b.concern)).slice(0, MAX_FINDINGS * 2).map((f, n) => ({ id: `f${n + 1}`, ...f })), discarded, checked: list.length, writer: writerOf(cfg), notice: REVIEW_NOTICE, ...(unreviewed ? { unreviewed } : {}) };
 }

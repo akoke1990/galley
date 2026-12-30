@@ -1,4 +1,4 @@
-import { elementsOf, mergePatch, type Doc, type Element, type ElementPatch, type RichBlock, type Run } from '@galley/ast';
+import { elementsOf, isLegalPart, mergePatch, type Doc, type Element, type ElementPatch, type RichBlock, type Run } from '@galley/ast';
 import { z } from 'zod';
 
 /** One place a model may write. Everything else in the document is invisible to it. */
@@ -39,9 +39,12 @@ function slot(el: Element, ref: string, module: string, audience?: string): Slot
   if (el.type === 'image' && !el.decorative) return [{ ...base, kind: 'image_alt', current: el.alt, heading: false }];
   return [];
 }
-/** Slots for base copy and, when asked, for each audience version that has its own copy. */
-export function slotsOf(doc: Doc, opt: { audiences?: boolean; images?: boolean } = {}): Slot[] {
-  return doc.modules.flatMap((m) => elementsOf(m).flatMap((el) => [
+/**
+ * Slots for base copy and, when asked, for each audience version that has its own copy. A draft leaves the header, the footer and legal
+ * text alone, locked or not: they say who is writing and how to stop it, and no brief is about that. `frame` offers them to a translation.
+ */
+export function slotsOf(doc: Doc, opt: { audiences?: boolean; images?: boolean; frame?: boolean } = {}): Slot[] {
+  return doc.modules.filter((m) => opt.frame || (m.role === 'content' && !isLegalPart(m))).flatMap((m) => elementsOf(m).flatMap((el) => [
     ...slot(el, `${m.id}.${el.id}`, m.name),
     ...(opt.audiences && m.dynamic ? m.dynamic.versions.flatMap((v) => (v.overrides[el.id] && !v.hidden ? slot(mergePatch(el, v.overrides[el.id]!), `${m.id}.${el.id}@${v.segmentId}`, m.name, m.dynamic!.set.segments.find((s) => s.id === v.segmentId)?.name) : [])) : []),
   ])).filter((s) => opt.images || s.kind !== 'image_alt');

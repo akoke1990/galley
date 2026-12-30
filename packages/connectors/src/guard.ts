@@ -13,14 +13,15 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 export const isLoopback = (u: URL) => LOOPBACK.has(u.hostname);
 const blocked = () => Object.assign(new Error('That address is not public.'), { code: 'BLOCKED' });
 
-/** Used while connecting, so the address that was checked is the one connected to and DNS cannot be swapped in between. */
-export const publicLookup: LookupFunction = (host, opt, cb) => {
-  resolve(host, { ...opt, all: true }, (e, found) => {
+/** Used while connecting, so the address that was checked is the one connected to and DNS cannot be swapped in between. Tests bring their own answers. */
+export const publicOnly = (ask: typeof resolve): LookupFunction => (host, opt, cb) => {
+  ask(host, { ...opt, all: true }, (e, found) => {
     if (e) return cb(e, '');
     if (!found.length || !found.every((f) => isPublicIp(f.address))) return cb(blocked(), '');
     return opt.all ? cb(null, found) : cb(null, found[0]!.address, found[0]!.family);
   });
 };
+export const publicLookup = publicOnly(resolve);
 /** Options that keep a request off private networks. Node skips `lookup` for a literal address, so that is checked here. */
 export function guardOptions(u: URL): { lookup?: LookupFunction } {
   if (isLoopback(u)) return {};

@@ -29,7 +29,11 @@ export function elementText(el: Element): string {
     case 'accordion': return el.items.map((i) => `${i.title}\n${i.body}`).join('\n');
     case 'carousel': return el.slides.map((s) => `${s.alt}\n${s.caption ?? ''}`).join('\n');
     case 'form': return [el.submitLabel, ...el.fields.map((f) => f.label), el.consent ?? ''].join('\n');
-    case 'divider': return '';
+    case 'divider':
+    case 'spacer': return '';
+    case 'social': return el.links.map((l) => l.label ?? '').filter(Boolean).join('\n');
+    case 'callout': return [el.eyebrow ?? '', el.metric, el.body].filter(Boolean).join('\n');
+    case 'video': return [el.alt, el.playLabel ?? ''].filter(Boolean).join('\n');
   }
 }
 
@@ -37,11 +41,16 @@ export const elementsOf = (m: Pick<ModuleInstance, 'rows'>): Element[] => m.rows
 export const findModule = (doc: Doc, id: number) => doc.modules.find((m) => m.id === id);
 export const findElement = (m: ModuleInstance, id: number) => elementsOf(m).find((e) => e.id === id);
 
+/** Canonical personalization tag: {{first_name|there}}. The part after the bar is the fallback. Each part can match in only one way, so long text can't stall it. */
+export const TAG = /\{\{\s*([A-Za-z_][\w.]*)\s*(?:\|(?:\s*([^{}\s]+(?:\s+[^{}\s]+)*))?\s*)?\}\}/g;
+/** Each character that would start a sending platform's own template code. Copy that contains one must reach the inbox as text, never run. */
+export const PLATFORM_CODE = /\{(?=[{%$#])|%(?=%)|(?<=%)%|%(?=recipient\b|(?:\w+_)?unsubscribe_)|\$(?=[{!a-zA-Z])|#(?=(?:set|if|else|elseif|end|foreach|include|parse|evaluate|macro|define|stop)\b)/g;
+
 /** Merge a patch into an element. Governance must have vetted the patch first. */
 export function mergePatch(el: Element, patch: ElementPatch): Element {
   const { style, variables, ...rest } = patch;
   const next = { ...el, ...rest } as Element;
-  if (style) (next as { style: object }).style = { ...('style' in el ? el.style : {}), ...style };
+  if (style && 'style' in el) (next as { style: object }).style = { ...el.style, ...style };
   if (variables && next.type === 'custom') next.variables = next.variables.map((v) => (variables[v.key] === undefined ? v : { ...v, value: variables[v.key]! }));
   return next;
 }

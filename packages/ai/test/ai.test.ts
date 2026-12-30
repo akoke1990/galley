@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { elementText, findElement, richText } from '@galley/ast';
 import { applyOps } from '@galley/governance';
 import { ctx, makeDoc, set } from '../../governance/test/fixtures.js';
+import { mockComplete } from '../src/mock.js';
 import { blocksMd, complete, mdBlocks, readBrief, slotsOf, writeCopy, type LlmConfig } from '../src/index.js';
 
 const brief = '# Spring review\nHeadline: Plan for spring\nCTA: Book a review\n\nOur advisors review your plan with you each spring, in person or by video.';
@@ -33,6 +34,14 @@ describe('drafting', () => {
     expect(r.doc.settings.subject).toBe('Plan for spring');
     // The accepted operations alone reproduce the result, so the API can replay them through its own write path.
     expect(applyOps(makeDoc(), r.ops, ctx)).toMatchObject({ doc: r.doc, declined: [] });
+  });
+  it('sample writer uses each fact once, and only where it is true for everyone', () => {
+    const facts = ['A year-end review covers cash needs, tax-aware giving and beneficiary updates.', 'Reviews take about 45 minutes, by video or in a branch.', 'High Net Worth clients meet with their dedicated advisor and an estate specialist.'];
+    const slot = (ref: string, current: string) => ({ ref, module: 'M', purpose: ref, kind: 'text' as const, current, heading: current.startsWith('#') });
+    const out = mockComplete({ round: 1, task: 'brief', lang: 'en-US', brand: ctx.brand, subject: { maxChars: 80 }, preheader: { maxChars: 100 }, brief: `Campaign: Year-End Planning Review\nAudience: High Net Worth, Mass Affluent and Standard clients\n\n${facts.map((f) => `- ${f}`).join('\n')}`,
+      slots: [slot('headline', '# A plan'), slot('intro', 'Meet us.'), slot('letter', 'Hello {{first_name|there}},\n\nIt is a good time to check your plan.'), slot('list', '- Recent statements\n- Your goals')] }) as { preheader: string; copy: { ref: string; text: string }[] };
+    expect(Object.fromEntries(out.copy.map((c) => [c.ref, c.text]))).toEqual({ headline: '# Year-End Planning Review', intro: facts[1], letter: `Hello {{first_name|there}},\n\n${facts[0]}`, list: '- Recent statements\n- Your goals' }); expect(out.preheader).toBe(facts[0]);
+    const none = mockComplete({ round: 0, task: 'brief', lang: 'en-US', brand: ctx.brand, subject: '', preheader: '', brief: 'Plan for spring', slots: [slot('headline', '# A plan'), slot('sign-off', 'Your Acme advisory team')] }) as typeof out; expect(none.copy[1]!.text).toBe('Your Acme advisory team');
   });
   it('never exposes locked content and ignores refs it did not offer', async () => {
     expect(slotsOf(makeDoc()).map((s) => s.ref)).toEqual(['1.1', '1.2']);

@@ -14,6 +14,18 @@ Every edit goes through the same check on the server, whoever makes it: a market
 | ![Risky wording highlighted before legal review](docs/images/advice.png) | **Advice before review.** Finds wording a legal reviewer may question, with the exact quote. Advice only: it never approves or blocks. |
 | ![Every signature with name, role and time](docs/images/signed.png) | **Signed for real.** Approvals are tied to the exact content. Change a word and they end. |
 | ![An email signature filled in with one person's details, with arrows to see the next person](docs/images/signatures.png) | **Email signatures, too.** Design one, flip it through real people's details, and roll it out to Gmail and Outlook. |
+| ![A banner waiting for approval, with who carries it and when](docs/images/banners.png) | **Banners that are approved too.** Show an event or an offer in signatures for a few weeks. The same people sign it, and it starts and stops by itself in Outlook. |
+| ![A part being built, with desktop, phone and dark views beside it](docs/images/module-studio.png) | **Build your own parts.** Lay out rows and columns, lock what must stay, and see the desktop, phone and dark versions as you go. |
+| ![The subject line as several inboxes would cut it, and the plain-text version](docs/images/inbox-preview.png) | **See it in the inbox.** Roughly where Gmail, Apple Mail and Outlook cut the subject and preview text, and the plain-text version that goes along. |
+| ![The approval record of an approved email](docs/images/evidence-pack.png) | **Proof of approval.** Who approved this exact version and when, and which checks ran. Your server can tell whether a copy was changed. |
+
+Also in the box:
+
+- **Start from what you have.** Paste a website, past emails or brand guidelines and get a proposed Brand Book, each rule with its source. Import HTML or MJML as a part.
+- **Work together.** See who else has a campaign open, mention people in notes, and let someone without an account review and sign one version through a private link.
+- **Check before release.** Open every link and picture, send yourself a test email, look up the sender's DNS records, and see the email in dark mode.
+- **Test two versions.** Galley makes sure both follow the rules and counts results only from the platform that sent them.
+- **Know what a rule change touches** before you publish it: every campaign and signature that would need work.
 
 Galley is an independent project. It is not affiliated with Stensul and shares no code or branding with it.
 
@@ -65,7 +77,7 @@ To try a work account, type `new.marketer@acme.example` on the sign-in page and 
 
 ## Connect an assistant (MCP)
 
-27 tools to find modules, draft, edit, write audience copy, translate, check and preview. Each call runs as the person who signed in, with the same rules. No tool can request review, approve, deploy or send.
+36 tools to find parts, draft, edit, write audience copy, translate, check, preview and look things up ([the whole list](docs/SPEC_PARITY_MATRIX.md)). Each call runs as the person who signed in, with the same rules. No tool can request review, approve, deploy, send, or save a brand rule.
 
 **Claude Code**
 
@@ -118,11 +130,23 @@ Super admins set these up under **Sign-in**: OpenID Connect sign-in, company gro
 
 ## Email signatures
 
-Design a signature, flip it through real people's details, have it approved and roll it out to Gmail and Outlook together, or let people copy it. A company can use Google, Microsoft 365 or both. People come from an HR system, Google Workspace, Microsoft Entra ID, SCIM or a file, and do not become Galley users. Tested with local stand-ins, not yet with a live Google, Microsoft or BambooHR account. Setup and privacy are in [docs/SIGNATURES.md](docs/SIGNATURES.md).
+Design a signature, flip it through real people's details, have it approved and roll it out to Gmail and Outlook together, or let people copy it from a page of their own. Replies can carry a shorter one, mail to colleagues can leave out banners or legal text, and approved banners come and go by themselves in Outlook.
+
+A company can use Google, Microsoft 365 or both. People come from an HR system (BambooHR, Workday, Rippling), a directory (Google Workspace, Microsoft Entra ID, Okta), SCIM or a file, and do not become Galley users. A schedule can compare them for you. For mail from phones and other apps, you can run a small relay beside your own mail server.
+
+Tested with local stand-ins, not yet with a live account at any of these or behind a real mail server. Setup and privacy are in [docs/SIGNATURES.md](docs/SIGNATURES.md).
 
 ## Connect a real platform
 
-Demo connections marked **Sandbox** are local stand-ins. Add your own under **Connections**: Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua, Mailgun, WordPress, Workfront, Asana, Veeva Vault or Experience Manager Assets. The connectors follow each vendor's documentation but have not run against live accounts. Start with a vendor test account and the list in [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md).
+Demo connections marked **Sandbox** are local stand-ins. Add your own under **Connections**, then select **Verify**. It passes only when the platform itself answers, and says so when nothing could be checked.
+
+- **Email platforms:** Marketing Cloud, Marketo, Braze, Journey Optimizer, Eloqua, Mailgun, Klaviyo, Resend and Postmark. They get drafts or templates. Galley never sends a campaign.
+- **Test emails:** Resend, Mailgun, Postmark or your own SMTP server.
+- **People:** BambooHR, Workday, Rippling, Google Workspace, Microsoft Entra ID and Okta.
+- **Work and review:** Workfront, Asana, Jira, Linear, Veeva Vault, and any tool server that speaks MCP.
+- **The rest:** Experience Manager Assets, WordPress, Slack, Microsoft Teams, Litmus and Email on Acid.
+
+WordPress ran against a real WordPress 6.9.4 on one computer, and Mailgun's templates on Mailgun's own open-source engine. Every other connector has only met local stand-ins, most of them written from the vendor's documentation. For Rippling, Litmus and parts of Workday, the vendor's public documentation doesn't describe what Galley calls, so confirm those with the vendor first. Start with a vendor test account and the lists in [docs/CONNECTIONS.md](docs/CONNECTIONS.md) and [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md).
 
 ## Commands
 
@@ -140,17 +164,23 @@ The test commands need `docker compose up -d`, which `pnpm dev` runs for you.
 
 ## Before you put this on the internet
 
-This repository runs on one computer. For a shared deployment, also set up HTTPS (cookies turn secure when `WEB_URL` is https), managed Postgres, Redis and storage, a secrets manager for `SECRET_KEY`, [single sign-on and directory sync](docs/SSO_AND_SCIM.md), a rate limiter at the edge, backups, and a second home for the audit log's latest hash. Remove the demo company first.
+`pnpm dev` is for one computer. For a shared server, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). It sets up HTTPS, keeps the databases off the network and runs every part without administrator rights. Then:
+
+1. Create the company and its first admin with `pnpm first-admin`. Don't load the demo company there: everyone knows its password.
+2. Keep `SECRET_KEY` in a secrets manager. Every stored credential depends on it.
+3. Set up [single sign-on and directory sync](docs/SSO_AND_SCIM.md), backups, and a rate limiter at the edge.
+4. Send the audit log's latest hash somewhere the server can't reach (`deploy/scripts/anchor-audit-head.sh`), so nobody can rewrite history unnoticed.
 
 ## Read more
 
 - **[Using Galley](docs/guide/README.md)**: guides for marketers, reviewers and admins. The app shows the same pages under **Help**.
-- [docs/CONNECTIONS.md](docs/CONNECTIONS.md): tool servers (MCP), Mailgun and WordPress, and what has been tested
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layout, data model, rule engine, compiler, MCP sign-in
-- [docs/AI.md](docs/AI.md): what AI may suggest, how a person accepts it, limits, and what a provider receives
-- [docs/SPEC_PARITY_MATRIX.md](docs/SPEC_PARITY_MATRIX.md): what matches Stensul, what is simulated, what is not built
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): running it on a server, and the mail relay
+- [docs/CONNECTIONS.md](docs/CONNECTIONS.md): tool servers (MCP), email platforms, HR systems, chat and WordPress, and what has been tested
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layout, data model, rule engine, compiler, the audit log and MCP sign-in
+- [docs/AI.md](docs/AI.md): what AI may suggest, its limits and what a provider receives
+- [docs/SPEC_PARITY_MATRIX.md](docs/SPEC_PARITY_MATRIX.md): what matches Stensul, what Galley adds, what is sandboxed and what is not built
 - [docs/SSO_AND_SCIM.md](docs/SSO_AND_SCIM.md): sign-in with a work account, and people and roles from your directory
-- [docs/SIGNATURES.md](docs/SIGNATURES.md): email signatures, people from HR, Google and Microsoft setup, privacy
+- [docs/SIGNATURES.md](docs/SIGNATURES.md): design, banners, people, Gmail and Outlook setup, the mail relay and privacy
 - [docs/ESP_CONTRACTS.md](docs/ESP_CONTRACTS.md): each platform's calls and what to verify first
 
 ## License

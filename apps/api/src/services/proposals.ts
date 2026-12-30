@@ -6,7 +6,7 @@ import { GalleyError, type Actor } from '@galley/governance';
 import { t, type Tx } from '../db/index.js';
 import type { ClientOp } from './documents.js';
 
-export type ProposalKind = 'edits' | 'fixes' | 'audiences';
+export type ProposalKind = 'edits' | 'fixes' | 'audiences' | 'localize';
 /** How AI was involved in a write. `matched`: the same copy or change was suggested earlier, but the request did not say so. */
 export type AiLabel = { how: 'generated'; provider: string; model: string } | { how: 'accepted'; proposal: string; kind: string; provider: string; model: string; accepted: number; offered: number } | { how: 'matched'; proposal: string; kind: string; provider: string; model: string; matched: number; sent: number };
 export const PROPOSAL_MS = 60 * 60_000, MATCH_MS = 24 * 60 * 60_000;
@@ -58,7 +58,8 @@ export function piecesOf(op: ClientOp, doc?: Doc): string[] {
     }
   };
   switch (op.op) {
-    case 'update_settings': for (const k of ['title', 'subject', 'preheader'] as const) if (op[k] !== undefined && words(op[k]) !== words(doc?.settings[k] ?? null)) add('setting', k, words(op[k])); break;
+    case 'update_settings':
+    case 'set_settings': for (const k of ['title', 'subject', 'preheader', 'plainTextOverride'] as const) if (op[k] !== undefined && words(op[k]) !== words(doc?.settings[k] ?? null)) add('setting', k, words(op[k])); break;
     case 'set_tracking': for (const [k, v] of Object.entries(op.values)) if (doc?.tracking[k] !== v) add('tracking', k, v); break;
     case 'update_element': element(op.moduleId, op.elementId, op.patch); break;
     case 'update_segment': for (const e of op.segment.elements ?? []) element(Number(DYNAMIC_ID.exec(op.dynamicId)?.[1]), e.id, e.patch, op.segment.segment); if (!op.segment.elements?.length) add(op); break;

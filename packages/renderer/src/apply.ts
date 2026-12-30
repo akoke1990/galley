@@ -121,14 +121,24 @@ function conditionals(html: string, outlook: boolean): string {
     .replace(/<noscript><xml>[\s\S]*?<\/xml><\/noscript>|<xml>[\s\S]*?<\/xml>/g, '');
 }
 const attr = (s: string, k: string) => new RegExp(`\\s${k}="([^"]*)"`, 'i').exec(s)?.[1];
-/** Chromium can't draw VML, so rounded rectangles become a table button with the same size, fill and corner. */
+/** Chromium can't draw VML, so rounded rectangles and background rects become HTML tables with the same size and fill. */
 function vml(html: string, count: Count): string {
-  return html.replace(/<v:roundrect\b([^>]*)>([\s\S]*?)<\/v:roundrect>/gi, (_m, a: string, inner: string) => {
-    count('VML drawn as HTML');
-    const st = attr(a, 'style') ?? '', H = Number(/height:\s*([\d.]+)px/.exec(st)?.[1] ?? 44), W = Number(/width:\s*([\d.]+)px/.exec(st)?.[1] ?? 200);
-    const r = Math.round((Number.parseFloat(attr(a, 'arcsize') ?? '0') / 100) * Math.min(H, W)), fill = attr(a, 'fillcolor') ?? '#ffffff', c = /<center\b([^>]*)>([\s\S]*?)<\/center>/i.exec(inner);
-    return `<table data-vml="1" role="presentation" border="0" cellpadding="0" cellspacing="0" style="border-collapse:separate"><tr><td data-vml="1" align="center" valign="middle" width="${W}" height="${H}" bgcolor="${fill}" style="width:${W}px;height:${H}px;background-color:${fill};border-radius:${r}px"><a data-vml="1" href="${attr(a, 'href') ?? ''}" style="${attr(c?.[1] ?? '', 'style') ?? ''};text-decoration:none">${c?.[2] ?? inner}</a></td></tr></table>`;
-  }).replace(/<\/?[vow]:[^>]*>/gi, '');
+  return html
+    .replace(/<v:roundrect\b([^>]*)>([\s\S]*?)<\/v:roundrect>/gi, (_m, a: string, inner: string) => {
+      count('VML drawn as HTML');
+      const st = attr(a, 'style') ?? '', H = Number(/height:\s*([\d.]+)px/.exec(st)?.[1] ?? 44), W = Number(/width:\s*([\d.]+)px/.exec(st)?.[1] ?? 200);
+      const r = Math.round((Number.parseFloat(attr(a, 'arcsize') ?? '0') / 100) * Math.min(H, W)), fill = attr(a, 'fillcolor') ?? '#ffffff', c = /<center\b([^>]*)>([\s\S]*?)<\/center>/i.exec(inner);
+      return `<table data-vml="1" role="presentation" border="0" cellpadding="0" cellspacing="0" style="border-collapse:separate"><tr><td data-vml="1" align="center" valign="middle" width="${W}" height="${H}" bgcolor="${fill}" style="width:${W}px;height:${H}px;background-color:${fill};border-radius:${r}px"><a data-vml="1" href="${attr(a, 'href') ?? ''}" style="${attr(c?.[1] ?? '', 'style') ?? ''};text-decoration:none">${c?.[2] ?? inner}</a></td></tr></table>`;
+    })
+    .replace(/<v:rect\b([^>]*)>\s*<v:fill\b([^>]*)\/?>\s*<v:textbox\b[^>]*>([\s\S]*?)<\/v:textbox>\s*<\/v:rect>/gi, (_m, ra: string, fa: string, inner: string) => {
+      count('VML background drawn as HTML');
+      const st = attr(ra, 'style') ?? '', W = Number(/width:\s*([\d.]+)px/.exec(st)?.[1] ?? 600);
+      const src = attr(fa, 'src') ?? '', color = attr(fa, 'color') ?? '#ffffff';
+      const safeSrc = src.replace(/['()\\]/g, (ch) => encodeURIComponent(ch));
+      const bgCss = safeSrc ? `background-image:url(${safeSrc});background-size:cover;background-position:center;background-repeat:no-repeat;` : '';
+      return `<table data-vml="1" role="presentation" border="0" cellpadding="0" cellspacing="0" width="${W}" style="width:${W}px;background-color:${color};${bgCss}"><tr><td data-vml="1" bgcolor="${color}" style="background-color:${color};${bgCss}">${inner}</td></tr></table>`;
+    })
+    .replace(/<\/?[vow]:[^>]*>/gi, '');
 }
 
 function recolor($: cheerio.CheerioAPI, mode: 'full' | 'partial'): void {
@@ -176,6 +186,7 @@ export function applyProfile(html: string, profileId: string): { html: string; r
   if (f === 'outlook-classic') $('img').each((_, n) => { if (!n.attribs.width) return; n.attribs.style = `${n.attribs.style ? `${n.attribs.style};` : ''}width:${Number(n.attribs.width)}px`; });
 
   const scheme = $('meta[name="color-scheme"]').attr('content') ?? '', ownDark = /prefers-color-scheme\s*:\s*dark/.test($('style').text());
+  if (f === 'outlook-web' && p.theme === 'dark') $('body').attr('data-ogsc', '').attr('data-ogsb', '');
   if (p.dark === 'full' || p.dark === 'partial') { if (!(f === 'gmail' && /light only|only light/.test(scheme))) recolor($, p.dark); }
   else if (p.dark === 'author' && /dark/.test(scheme) && !ownDark) recolor($, 'partial');
   // Only Apple Mail acts on these. Leaving them in would let Chromium darken the canvas for other clients.

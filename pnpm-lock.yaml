@@ -309,6 +309,9 @@ importers:
       drizzle-kit:
         specifier: ^0.31.0
         version: 0.31.11
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.4
 
   apps/mcp:
     dependencies:
@@ -361,6 +364,9 @@ importers:
       '@galley/governance':
         specifier: workspace:*
         version: link:../../packages/governance
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.4
       marked:
         specifier: ^18.4.4
         version: 18.4.4

@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { TransactionRollbackError, and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { Channel, ElementPatch } from '@galley/ast';
 import { GalleyError, QA_RULES, authorize, moduleLifecycleIssues, type Actor } from '@galley/governance';
@@ -6,8 +6,9 @@ import { readBrief, writeCopy, MAX_BRIEF_CHARS, type DraftResult } from '@galley
 import { t } from '../db/index.js';
 import { audit } from '../services/audit.js';
 import { ClientOp, renderOptions, type EmailRow } from '../services/documents.js';
-import { currentReview } from '../services/reviews.js';
+import { currentReview, redrawn } from '../services/reviews.js';
 import { llmConfig, modelErrors as run } from '../services/settings.js';
+import { loadLibrary } from '../services/library.js';
 import type { App, Services } from '../server.js';
 import { compileVariants, variantsOf } from '@galley/compiler';
 
@@ -30,7 +31,7 @@ export function emailRoutes(app: App, s: Services) {
   app.get('/v1/emails/:id', { schema: { tags, summary: 'Read an email or page', params: Id } }, async (req) => {
     const actor = await s.actor(req), { row, ctx } = await docs.read(actor, req.params.id), review = await currentReview(d.db, row.id);
     const [qa] = await d.db.select().from(t.qaReports).where(eq(t.qaReports.emailId, row.id)).orderBy(desc(t.qaReports.createdAt)).limit(1);
-    return { data: { ...brief(row), doc: row.doc, project: row.project, brief: row.brief, library: { id: ctx.row.id, key: ctx.row.key, name: ctx.row.name }, tracking: ctx.library.tracking, variants: variantsOf(row.doc), review, qa: qa ? { ...qa.report, stale: qa.contentHash !== row.contentHash } : null, module_updates: moduleLifecycleIssues(row.doc, ctx) } };
+    return { data: { ...brief(row), doc: row.doc, project: row.project, brief: row.brief, library: { id: ctx.row.id, key: ctx.row.key, name: ctx.row.name }, tracking: ctx.library.tracking, variants: variantsOf(row.doc), review: review && { ...review, redrawn: redrawn(row, ctx, review, d.env.API_URL) }, qa: qa ? { ...qa.report, stale: qa.contentHash !== row.contentHash } : null, module_updates: moduleLifecycleIssues(row.doc, ctx) } };
   });
   app.patch('/v1/emails/:id/content', { schema: { tags, summary: 'Edit content', description: 'Applies operations in order. Returns 200 when anything was applied, with refused parts under `declined`. Returns 403 with `GUARDRAIL_VIOLATION` or `LOCKED_CONTENT` when nothing could be applied, and 409 when `save_version` is stale.', params: Id, body: z.object({ save_version: z.number().int().optional(), ops: z.array(ClientOp).min(1).max(200), reason: z.string().max(300).optional(), proposal: z.string().max(20_000).optional().describe('The `proposal` value from an AI endpoint, when these operations are the ones you accept from it') }).strict() } }, async (req) => write(await docs.write(await s.actor(req), req.params.id, { ops: req.body.ops, saveVersion: req.body.save_version, reason: req.body.reason, proposal: req.body.proposal })));
   app.patch('/v1/emails/:id', { schema: { tags, summary: 'Rename, tag or archive', params: Id, body: z.object({ name: z.string().min(1).max(255), tags: z.array(z.string()), project: z.string().nullable(), archived: z.boolean() }).partial().strict() } }, async (req) => {
@@ -71,22 +72,26 @@ export function emailRoutes(app: App, s: Services) {
   const loc = ['Localization'];
   app.post('/v1/emails/:id/localize', { schema: { tags: loc, summary: 'Create linked translations', params: Id, body: z.object({ languages: z.array(z.string()).min(1).max(20) }) } }, async (req, reply) => reply.code(201).send({ data: (await docs.localize(await s.actor(req), req.params.id, req.body.languages)).map(brief) }));
   app.get('/v1/emails/:id/drift', { schema: { tags: loc, summary: 'Compare a translation with its source', params: Id } }, async (req) => ({ data: await docs.drift(await s.actor(req), req.params.id) }));
-  app.post('/v1/emails/:id/sync', { schema: { tags: loc, summary: 'Take structure from the source', params: Id, body: z.object({ save_version: z.number().int() }) } }, async (req) => write({ email: await docs.syncSource(await s.actor(req), req.params.id, req.body.save_version), applied: ['synced'], declined: [] }));
+  app.post('/v1/emails/:id/sync', { schema: { tags: loc, summary: 'Take structure from the source', params: Id, body: z.object({ save_version: z.number().int() }) } }, async (req) => write({ ...(await docs.syncSource(await s.actor(req), req.params.id, req.body.save_version)), applied: ['synced'] }));
 
   // ---------- AI ----------
   const ai = ['AI drafting'];
+  /** A whole email takes a model longer than one suggestion does. The repairs share this time, and what passed is kept when it runs out. */
+  const DRAFT_BUDGET_MS = 180_000;
   /** Model output is replayed through the normal write path, as the signed-in person, with the same checks as a hand edit. */
   const apply = async (actor: Actor, row: EmailRow, r: DraftResult, reason: string) => {
     const w = r.ops.length ? await docs.write(actor, row.id, { ops: r.ops, saveVersion: row.saveVersion, reason, ai: { how: 'generated', provider: r.provider, model: r.model } }) : { email: row, applied: [], declined: [] };
-    await d.db.transaction((tx) => audit(tx, actor, 'ai.generated', { type: 'email', id: row.id }, { reason, provider: r.provider, model: r.model, rounds: r.rounds.map((x) => ({ attempted: x.attempted, accepted: x.accepted, declined: x.declined.map((y) => ({ rule: y.rule, message: y.message })) })), unresolved: r.unresolved.length, contentHash: w.email.contentHash }));
-    return { data: { email: { ...brief(w.email), doc: w.email.doc }, applied: w.applied, declined: r.unresolved, rounds: r.rounds } };
+    await d.db.transaction((tx) => audit(tx, actor, 'ai.generated', { type: 'email', id: row.id }, { reason, provider: r.provider, model: r.model, rounds: r.rounds.map((x) => ({ attempted: x.attempted, accepted: x.accepted, declined: x.declined.map((y) => ({ rule: y.rule, message: y.message })) })), unresolved: r.unresolved.length + w.declined.length, flagged: r.flagged.length, ...(r.stopped ? { stopped: r.stopped } : {}), contentHash: w.email.contentHash }));
+    return { data: { email: { ...brief(w.email), doc: w.email.doc }, applied: w.applied, declined: [...r.unresolved, ...w.declined], flagged: r.flagged, ...(r.stopped ? { stopped: r.stopped } : {}), rounds: r.rounds } };
   };
-  app.post('/v1/ai/drafts', { config: { rateLimit: { max: 30, timeWindow: '10 minutes' } }, schema: { tags: ai, summary: 'Create a governed draft from a brief', body: z.object({ name: z.string().min(1).max(255), template_id: z.string(), brief: z.string().trim().min(20).max(MAX_BRIEF_CHARS), language: z.string().optional() }) } }, async (req, reply) => {
+  app.post('/v1/ai/drafts', { config: { rateLimit: { max: 30, timeWindow: '10 minutes' } }, schema: { tags: ai, summary: 'Create a draft from a brief', description: '`declined` lists the places that kept the template\'s copy, `flagged` what is in the draft but needs a look, and `stopped` why repairs ended early.', body: z.object({ name: z.string().min(1).max(255), template_id: z.string(), brief: z.string().trim().min(20).max(MAX_BRIEF_CHARS), language: z.string().optional() }) } }, async (req, reply) => {
     const actor = await s.actor(req); authorize(actor, 'email.edit', 'emails:write');
     const [tpl] = await d.db.select({ doc: t.templates.doc }).from(t.templates).where(and(eq(t.templates.id, req.body.template_id), eq(t.templates.tenantId, actor.tenantId))); if (tpl?.doc.channel === 'signature') throw new GalleyError('VALIDATION', 'AI does not write signatures.');
-    const cfg = await llmConfig(d, actor.tenantId), row = await docs.create(actor, { name: req.body.name, templateId: req.body.template_id, lang: req.body.language, brief: req.body.brief });
-    const { ctx } = await docs.read({ ...actor, scopes: [...actor.scopes, 'emails:read'] }, row.id);
-    return reply.code(201).send(await apply(actor, row, await run(() => writeCopy(cfg, row.doc, ctx, { kind: 'brief', brief: req.body.brief, lang: row.lang })), 'Drafted from a brief'));
+    const cfg = await llmConfig(d, actor.tenantId), input = { name: req.body.name, templateId: req.body.template_id, lang: req.body.language, brief: req.body.brief };
+    // Making the campaign is rehearsed and undone first, then done once there is copy for it. A model that fails leaves no blank campaign behind.
+    let plan!: EmailRow; await d.db.transaction(async (tx) => { plan = await docs.createIn(tx, actor, input); tx.rollback(); }).catch((e: unknown) => { if (!(e instanceof TransactionRollbackError)) throw e; });
+    const ctx = await loadLibrary(d.db, actor, plan.libraryId), written = await run(() => writeCopy(cfg, plan.doc, ctx, { kind: 'brief', brief: req.body.brief, lang: plan.lang, signal: AbortSignal.timeout(DRAFT_BUDGET_MS) }));
+    return reply.code(201).send(await apply(actor, await docs.create(actor, input), written, 'Drafted from a brief'));
   });
   app.post('/v1/emails/:id/ai/translate', { config: { rateLimit: { max: 30, timeWindow: '10 minutes' } }, schema: { tags: ai, summary: 'Translate a linked version', params: Id, body: z.object({ save_version: z.number().int() }) } }, async (req) => {
     const actor = await s.actor(req); authorize(actor, 'email.edit', 'emails:write'); authorize(actor, 'email.edit', 'dynamic-content:write');
@@ -95,7 +100,7 @@ export function emailRoutes(app: App, s: Services) {
     if (!row.sourceId) throw new GalleyError('VALIDATION', 'Create a linked translation first.');
     if (row.saveVersion !== req.body.save_version) throw new GalleyError('VERSION_CONFLICT', 'Someone saved a newer version. Read it again first.', { current: row.saveVersion });
     const cfg = await llmConfig(d, actor.tenantId);
-    return apply(actor, row, await run(() => writeCopy(cfg, row.doc, ctx, { kind: 'translate', lang: row.lang })), `Translated to ${row.lang}`);
+    return apply(actor, row, await run(() => writeCopy(cfg, row.doc, ctx, { kind: 'translate', lang: row.lang, signal: AbortSignal.timeout(DRAFT_BUDGET_MS) })), `Translated to ${row.lang}`);
   });
   app.post('/v1/briefs/read', { schema: { tags: ai, summary: 'Extract text from a brief file', consumes: ['multipart/form-data'] } }, async (req) => {
     authorize(await s.actor(req), 'email.edit', 'emails:write');

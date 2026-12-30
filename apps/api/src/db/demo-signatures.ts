@@ -78,7 +78,7 @@ export async function addSignatureSamples(d: Deps): Promise<{ added: boolean; si
       const [tpl] = await db.insert(t.templates).values([{ tenantId, libraryId: lib.id, name: 'Signature with photo', description: 'Photo, contact details, logo, banner and legal text.', doc: blank('signature', keys.map((k, i) => instantiate(get(k), i + 1))) }, { tenantId, libraryId: lib.id, name: 'Short signature', description: 'Contact details and legal text, without pictures.', doc: blank('signature', ['sig_plain', 'sig_legal'].map((k, i) => instantiate(get(k), i + 1))) }]).returning();
       const author = act('marketer') ?? brand, row = await s.docs.create(author, { name: 'Acme signature', templateId: tpl!.id }); signatureId = row.id;
       const legal = row.doc.modules.find((m) => m.key === 'sig_legal')!.id, banner = row.doc.modules.find((m) => m.key === 'sig_banner')!.id, words = (moduleId: number, t: string) => ({ op: 'update_element' as const, moduleId, elementId: 1, patch: { content: [p(t)] } });
-      const { email } = await s.docs.write(author, row.id, { ops: [{ op: 'set_when', moduleId: banner, when: { from: day(-7), to: day(45) } }, { op: 'set_when', moduleId: legal, when: { others: true } }, { op: 'duplicate_module', moduleId: legal }, { op: 'duplicate_module', moduleId: legal }] });
+      const { email } = await s.docs.write(author, row.id, { ops: [{ op: 'set_when', moduleId: banner, when: { from: day(-7), to: day(45) } }, { op: 'set_when', moduleId: legal, when: { others: true } }, { op: 'duplicate_module', moduleId: legal }, { op: 'duplicate_module', moduleId: legal }, { op: 'set_signature_meta', bannerCampaignKey: 'sig_banner' }] });
       const copies = email.doc.modules.filter((m) => m.key === 'sig_legal' && m.id !== legal).map((m) => m.id), done = await s.docs.write(author, row.id, { ops: [
         { op: 'set_when', moduleId: copies[0]!, when: { countries: ['DE', 'AT', 'CH'] } }, words(copies[0]!, 'Geldanlagen sind mit Risiken verbunden, auch mit dem möglichen Verlust des eingesetzten Kapitals. Diese Nachricht kann vertrauliche Angaben enthalten. Wenn Sie sie irrtümlich erhalten haben, löschen Sie sie bitte und informieren Sie den Absender.'),
         { op: 'set_when', moduleId: copies[1]!, when: { countries: ['GB', 'IE'] } }, words(copies[1]!, 'Capital at risk. The value of investments can go down as well as up, and you may get back less than you invest. This message may contain confidential information.')] });
@@ -105,6 +105,16 @@ export async function addSignatureSamples(d: Deps): Promise<{ added: boolean; si
       }
       // Toronto has no signature and Gabriel no mail system on purpose, so the screens have gaps to point at.
       if (signatureId && !(await s.signatures.rules(db, tenantId)).length) await s.signatures.saveRules(brand, [{ emailId: signatureId, match: { offices: ['Boston', 'London', 'Munich'] } }]);
+    }
+
+    // ---------- Banner ----------
+    const hadBanner = (await db.select({ id: t.signatureBanners.id }).from(t.signatureBanners).where(eq(t.signatureBanners.tenantId, tenantId)).limit(1)).length > 0;
+    const [horizon] = await db.select().from(t.assets).where(and(eq(t.assets.tenantId, tenantId), eq(t.assets.name, 'Path to the horizon'))), picture = horizon ?? logo;
+    if (!hadBanner && picture) {
+      const { id, hash } = await s.banners.create(brand, { name: 'Year-end planning guide', libraryId: lib.id, assetId: picture.id, alt: 'Planning ahead: three questions to bring to your next review.', url: 'https://www.acme.example/insights/planning', from: day(-7), to: day(45), utm: 'signature-planning-guide' });
+      // Signed by the same three people as the design. Without them it waits as a draft.
+      const chain = [act('lead'), act('reviewer'), act('legal')];
+      if (chain.every((a) => a) && lib.config.approvalChain.map((x) => x.role).join() === chain.map((a) => a!.role).join()) { await s.banners.ask(brand, id); for (const a of chain) await s.banners.decide(a!, id, { decision: 'approved', hash }); }
     }
 
     // ---------- Connections ----------

@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt as sc
 import { promisify } from 'node:util';
 const scrypt = promisify(scryptCb) as (p: string, s: Buffer, n: number) => Promise<Buffer>;
 export const newToken = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`;
+/** Some tokens travel in web addresses, and an address in a log would let its reader in. deploy/Caddyfile hides the same ones. */
+export const hideTokens = (text: string) => text.replace(/[a-z]{3}_[\w-]{20,}/g, '[hidden]').replace(/(\/oauth\/device\/)[^/?]+/g, '$1[hidden]');
 /** Tokens are stored only as hashes, so a database leak does not leak sessions. */
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 export async function hashPassword(p: string) { const s = randomBytes(16); return `${s.toString('hex')}:${(await scrypt(p, s, 64)).toString('hex')}`; }

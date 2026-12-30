@@ -5,3 +5,7 @@ export * from './ops.js';
 export * from './color.js';
 export * from './voice.js';
 export * from './qa.js';
+export * from './migrate.js';
+export * from './deliverability.js';
+export * from './evidence.js';
+export * from './experiment.js';

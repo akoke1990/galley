@@ -39,11 +39,11 @@ const connect = () => run('Connecting', async () => {
     signIn(session); post({ type: 'save-session', session }); await openLibraries();
   } catch (e) { S.screen = 'signed-out'; throw e; } finally { pairing = null; }
 });
-const imagesIn = (defs: ModuleDef[]) => [...new Set(defs.flatMap((d) => d.rows.flatMap((r) => r.columns.flatMap((c) => c.elements.flatMap((e) => (e.type === 'image' && e.src ? [e.src] : []))))))];
+const imagesIn = (defs: ModuleDef[]) => [...new Set(defs.flatMap((d) => d.rows.flatMap((r) => r.columns.flatMap((c) => c.elements.flatMap((e) => (e.type === 'image' && e.src ? [e.src] : e.type === 'video' && e.thumbnailSrc ? [e.thumbnailSrc] : []))))))];
 const insert = () => run('Inserting', async () => {
   const lib = S.library!, modules = lib.modules.filter((m) => S.picked.has(m.key)), images: Record<string, Uint8Array> = {};
   await Promise.all(imagesIn(modules).map(async (src) => { const b = await client!.image(src); if (b) images[src] = b; }));
-  const r = await ask({ type: 'insert', libraryId: lib.id, modules, fonts: lib.brand.fonts, images, palette: lib.brand.palette.map((c) => c.hex) }, 'inserted');
+  const r = await ask({ type: 'insert', libraryId: lib.id, modules, fonts: lib.brand.fonts, images, palette: lib.brand.palette.map((c) => c.hex), spacing: lib.brand.spacing }, 'inserted');
   S.picked.clear(); S.result = { title: `${r.count} ${r.count === 1 ? 'module' : 'modules'} inserted`, summary: 'Edit the copy, colors and images, then check your changes.', declined: [], notices: r.notices, nodes: {} };
 });
 const merge = (server: Declined[], local: Declined[]) => { const field = (d: Declined) => `${d.rule}|${/elements\.(\d+)/.exec(d.path)?.[1]}`, have = new Set(server.map(field)); return [...server, ...local.filter((d) => !have.has(field(d)))]; };
@@ -57,7 +57,7 @@ async function uploadInto(images: PendingImage[], put: (i: PendingImage, up: { s
 const sendDraft = () => run('Creating the draft', async () => {
   if (!S.name.trim()) throw new Error('Give the draft a name first.');
   const { reading }: { reading: Reading } = await ask({ type: 'read' }, 'reading');
-  await uploadInto(reading.images, (i, up) => { Object.assign(reading.modules.find((m: FigmaModuleExport) => m.order === i.order)!.elements.find((e) => e.id === i.elementId)!.patch, { src: up.src, bytes: up.bytes }); });
+  await uploadInto(reading.images, (i, up) => { Object.assign(reading.modules.find((m: FigmaModuleExport) => m.order === i.order)!.elements.find((e) => e.id === i.elementId)!.patch, i.field === 'thumbnailSrc' ? { thumbnailSrc: up.src } : { src: up.src, bytes: up.bytes }); });
   const draft = await client!.draft(reading.libraryId, S.name.trim(), S.language || undefined, reading.modules);
   S.result = { title: 'Draft created', summary: draft.declined.length ? `${draft.declined.length} ${draft.declined.length === 1 ? 'change was' : 'changes were'} left out because of brand rules.` : 'Every change was included.', declined: draft.declined, notices: reading.notices, nodes: reading.nodes, draft };
 });

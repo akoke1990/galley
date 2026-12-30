@@ -6,3 +6,6 @@ export * from './dialects.js';
 export * from './compile.js';
 export * from './export.js';
 export * from './signature.js';
+export * from './qr.js';
+export * from './import.js';
+export { IMPORT_LIMITS } from './markup.js';

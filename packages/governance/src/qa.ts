@@ -1,9 +1,9 @@
 import * as cheerio from 'cheerio';
 import type { AnyNode, Element as Dom } from 'domhandler';
-import { PERSON_TAG, elementsOf, elementText, isPersonField, type Doc, type LibraryConfig } from '@galley/ast';
+import { PERSON_TAG, elementsOf, elementText, isLegalPart, isPersonField, type Doc, type LibraryConfig } from '@galley/ast';
 import { contrast, requiredContrast } from './color.js';
-import { moduleLifecycleIssues } from './ops.js';
-import { auditElement, type PolicyContext } from './policy.js';
+import { auditReplyPart, moduleLifecycleIssues } from './ops.js';
+import { auditElement, auditStyle, checkEventBadges, checkGmailAnnotation, checkTextVersion, type PolicyContext } from './policy.js';
 import { evaluateVoice } from './voice.js';
 
 export type Severity = 'block' | 'warn';
@@ -44,6 +44,7 @@ export const QA_RULES: Record<string, { category: QaCategory; severity: Severity
   'unsubscribe-missing': { category: 'deliverability', severity: 'block', title: 'Unsubscribe link and postal address' },
   'signature-size': { category: 'deliverability', severity: 'block', title: 'Signature fits in Gmail' },
   'signature-person': { category: 'structure', severity: 'block', title: 'Signature names the person' },
+  'signature-reply-legal': { category: 'brand', severity: 'warn', title: 'Replies keep the legal text' },
 };
 /** Gmail's own limit for one signature, counted in characters of HTML. */
 export const GMAIL_SIGNATURE_CHARS = 10_000;
@@ -52,7 +53,7 @@ export const NOT_FOR_SIGNATURES: ReadonlySet<string> = new Set(['subject-missing
 export const GMAIL_CLIP_BYTES = 102 * 1024;
 export const VAGUE = /^(?:click(?: here)?|here|read more|learn more|more|more info|this|link|go|tap here|details|continue|see more|find out more)[\s.!>›»→]*$/i;
 export const BULLET = /^\s*(?:[•·▪◦‣●*–—-]|\d{1,2}[.)])\s+\S/;
-const PLACEHOLDER = /lorem ipsum|\bTBD\b|\bTODO\b|\[(?:insert|placeholder|name|copy|headline)[^\]]*\]|\bXX+\b|your (?:headline|copy|text) here/i;
+const PLACEHOLDER = /lorem ipsum|\bTBD\b|\bTODO\b|\[(?:insert|placeholder|name|copy|headline)[^\]]{0,200}\]|\bXX+\b|your (?:headline|copy|text) here/i;
 const SPAM = ['act now', 'free money', 'risk-free', 'guaranteed returns', '100% free', 'no obligation', 'winner', 'urgent', 'limited time only', 'cash bonus', 'double your'];
 
 const ordinal = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
@@ -65,8 +66,25 @@ function styleOf(el: Dom): Record<string, string> {
   return out;
 }
 
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** What a reader sees. Adjacent blocks must not run together, or phrases at a boundary are missed. */
+const readerText = ($: cheerio.CheerioAPI) => squash(cheerio.load(($('body').html() ?? '').replace(/<\/(?:p|h[1-6]|li|td|th|div|tr|caption|summary|figcaption|label)>|<br\s*\/?>/gi, '$& ')).root().text());
+/** Keys of the required disclaimers a rendered page does not carry, word for word. The same test the release check uses. */
+export const missingDisclaimers = (html: string, brand: Pick<PolicyContext['brand'], 'disclaimers'>): string[] => { const body = readerText(cheerio.load(html)); return brand.disclaimers.filter((d) => d.required && !body.includes(squash(d.text))).map((d) => d.key); };
+const REPLY = 'the reply layout';
+
+/** One text version and one Gmail annotation go to everyone, so they are checked against every section that any audience sees. */
+function checkShared(docs: Doc[], context: PolicyContext): Raw[] {
+  const { channel, settings: { plainTextOverride: text, gmailAnnotation: deal } } = docs[0]!, ctx = { ...context, channel };
+  if (channel !== 'email') return [];
+  return [
+    ...(text?.trim() ? checkTextVersion(text, docs.flatMap((d) => d.modules), ctx) : []).map((d) => ({ rule: QA_RULES[d.rule] ? d.rule : 'guardrail', message: d.message, location: 'the text version' })),
+    ...(deal ? checkGmailAnnotation(deal, ctx) : []).map((d) => ({ rule: 'guardrail', message: d.message, location: 'the Gmail deal, in Inbox preview' })),
+  ];
+}
+
 function checkVariant(v: RenderedVariant, context: PolicyContext): Raw[] {
-  const $ = cheerio.load(v.html), out: Raw[] = [], email = v.doc.channel === 'email', signature = v.doc.channel === 'signature', ctx = { ...context, channel: v.doc.channel };
+  const $ = cheerio.load(v.html), out: Raw[] = [], email = v.doc.channel === 'email', signature = v.doc.channel === 'signature', reply = signature && /^reply\b/.test(v.key), ctx = { ...context, channel: v.doc.channel };
   const place = (n: Dom): Pick<Raw, 'moduleId' | 'elementId' | 'location'> => {
     const e = $(n).closest('[data-g-el]').attr('data-g-el'), m = $(n).closest('[data-g-mod]').attr('data-g-mod');
     const moduleId = m ? Number(m) : undefined, elementId = e ? Number(e.split(':')[1]) : undefined;
@@ -124,7 +142,7 @@ function checkVariant(v: RenderedVariant, context: PolicyContext): Raw[] {
     if (!href || href === '#') return add('link-invalid', `"${text}" has no destination.`, n);
     if (/^(mailto:|tel:|\{\{|%%|\$\{|\{%|<|~)/i.test(href) || n.attribs['data-g-system'] === '1') return;
     let u: URL;
-    try { u = new URL(href.replace(/\{\{[^}]*\}\}|%%[^%]*%%/g, 'token')); } catch { return add('link-invalid', `"${href}" is not a valid URL.`, n); }
+    try { u = new URL(href.replace(/\{\{[^{}]*\}\}|%%[^%]*%%/g, 'token')); } catch { return add('link-invalid', `"${href}" is not a valid URL.`, n); }
     if (u.protocol !== 'https:') add('link-invalid', `"${href}" must use https.`, n);
     if (ctx.library.tracking.enabled && n.attribs['data-g-untracked'] !== '1') {
       const missing = ctx.library.tracking.params.filter((x) => x.required && !u.searchParams.get(x.key)).map((x) => x.key);
@@ -154,21 +172,20 @@ function checkVariant(v: RenderedVariant, context: PolicyContext): Raw[] {
   const ids = new Set<string>();
   $('[id]').each((_, n) => { const id = n.attribs.id!; if (ids.has(id)) add('duplicate-id', `The id "${id}" is used more than once.`, n); ids.add(id); });
 
-  // Brand
-  v.doc.modules.forEach((m, mi) => elementsOf(m).forEach((el) => {
+  // Brand. The reply layout is not made of library modules, so it is checked as a whole below.
+  v.doc.modules.forEach((m, mi) => auditStyle(m, ctx).forEach((d) => out.push({ rule: 'guardrail', message: d.message, moduleId: m.id, location: `${m.name} (module ${mi + 1})` })));
+  if (!reply) v.doc.modules.forEach((m, mi) => elementsOf(m).forEach((el) => {
     if (!el.visible) return;
     const at = { moduleId: m.id, elementId: el.id, location: `${el.name ?? el.type} in ${m.name} (module ${mi + 1})` }, text = elementText(el);
     for (const d of auditElement(el, at.location, ctx)) if (d.rule !== 'alt-required') out.push({ rule: 'guardrail', message: d.message, ...at });
     if (PLACEHOLDER.test(text)) out.push({ rule: 'placeholder-text', message: 'Placeholder text is still in place.', ...at });
     if (!el.guardrails.locked) for (const n of evaluateVoice(text, ctx.brand)) out.push({ rule: 'voice', message: n.message, ...at });
   }));
-  if (PLACEHOLDER.test(`${v.doc.settings.subject}\n${v.doc.settings.preheader}`)) add('placeholder-text', 'Placeholder text is still in the subject line or preheader.');
+  if (PLACEHOLDER.test(`${v.doc.settings.subject}\n${v.doc.settings.preheader}\n${v.doc.settings.plainTextOverride ?? ''}\n${v.doc.settings.gmailAnnotation?.dealBadge ?? ''}\n${v.doc.settings.gmailAnnotation?.promoCode ?? ''}`)) add('placeholder-text', 'Placeholder text is still in the subject line, preheader, or email settings.');
   for (const n of evaluateVoice(`${v.doc.settings.subject}\n${v.doc.settings.preheader}`, ctx.brand)) add('voice', `Subject or preheader: ${n.message}`);
-  const squash = (s: string) => s.replace(/\s+/g, ' ').trim(), 
-    // Adjacent blocks must not run together, or phrases at a boundary are missed.
-    body = squash(cheerio.load(($('body').html() ?? '').replace(/<\/(?:p|h[1-6]|li|td|th|div|tr|caption|summary|figcaption|label)>|<br\s*\/?>/gi, '$& ')).root().text());
+  const body = readerText($);
   for (const d of ctx.brand.disclaimers) if (d.required && !body.includes(squash(d.text))) add('disclaimer-missing', `The mandatory "${d.key}" disclaimer is missing.`);
-  for (const i of moduleLifecycleIssues(v.doc, ctx)) out.push({ rule: i.rule, message: i.message, moduleId: i.moduleId });
+  if (!reply) for (const i of moduleLifecycleIssues(v.doc, ctx)) out.push({ rule: i.rule, message: i.message, moduleId: i.moduleId });
 
   // Deliverability
   if (email) {
@@ -177,15 +194,31 @@ function checkVariant(v: RenderedVariant, context: PolicyContext): Raw[] {
     const copy = `${v.doc.settings.subject}\n${v.doc.settings.preheader}\n${body}`.toLowerCase();
     const hits = SPAM.filter((t) => new RegExp(`\\b${t.replace(/[%]/g, '\\%')}(?![a-z])`).test(copy));
     if (hits.length) add('spam-trigger', `Phrases that often trigger spam filters: ${hits.join(', ')}.`);
-    if (!$('a[data-g-system="1"]').length && !/unsubscribe/i.test($('a').text())) add('unsubscribe-missing', 'There is no unsubscribe link.');
+    if (!$('a[data-g-system="1"][href*="unsubscribe"]').length && !/unsubscribe/i.test($('a').text())) add('unsubscribe-missing', 'There is no unsubscribe link.');
   }
   if (signature) {
     const size = stripAnnotations($('body').html() ?? '').trim().length, copy = JSON.stringify(v.doc.modules), used = [...copy.matchAll(PERSON_TAG)].map((m) => m[1]!);
+    const compactMods = v.doc.signatureMeta?.compactModules ?? [];
+    const compactUsed = compactMods.length ? [...JSON.stringify(compactMods).matchAll(PERSON_TAG)].map((m) => m[1]!) : [];
     if (size > GMAIL_SIGNATURE_CHARS) add('signature-size', `The signature is ${size.toLocaleString('en-US')} characters of HTML. Gmail accepts ${GMAIL_SIGNATURE_CHARS.toLocaleString('en-US')}.`);
     if (!used.includes('name')) add('signature-person', 'The signature never shows the person\u2019s name.');
-    for (const x of new Set(used)) if (!isPersonField(x)) add('signature-person', `Galley does not know a detail called "${x}".`);
+    for (const x of new Set([...used, ...compactUsed])) if (!isPersonField(x)) add('signature-person', `Galley does not know a detail called "${x}".`);
+    for (const m of compactMods) {
+      for (const d of auditReplyPart(m, m.name, ctx)) out.push({ rule: 'guardrail', message: d.message, location: REPLY });
+      for (const el of elementsOf(m)) if (el.visible) { const text = elementText(el); if (PLACEHOLDER.test(text)) out.push({ rule: 'placeholder-text', message: 'Placeholder text is still in place.', location: REPLY }); for (const n of evaluateVoice(text, ctx.brand)) out.push({ rule: 'voice', message: n.message, location: REPLY }); }
+    }
+    if (compactMods.length && !v.doc.signatureMeta?.replyLegal && !reply) {
+      const words = (list: Doc['modules']) => list.flatMap(elementsOf).filter((e) => e.visible).map(elementText).join(' ').replace(/\s+/g, ' '), kept = words(compactMods);
+      for (const m of v.doc.modules.filter(isLegalPart)) if (!kept.includes(words([m]).trim())) out.push({ rule: 'signature-reply-legal', message: `Replies and forwards leave out \u201c${m.name}\u201d.`, moduleId: m.id, location: REPLY });
+    }
+    if (v.doc.signatureMeta?.eventBadges?.length) {
+      for (const d of checkEventBadges(v.doc.signatureMeta.eventBadges, ctx, 'signatureMeta.eventBadges')) {
+        out.push({ rule: 'guardrail', message: d.message, location: d.path });
+      }
+    }
   } else if (/\{\{\s*person\./.test(JSON.stringify(v.doc.modules))) add('link-invalid', 'Details about a person work in signatures only.');
-  return out;
+  // Numbers in the reply layout are its own, so they must not point at a part of the full signature.
+  return reply ? out.map(({ moduleId: _m, elementId: _e, ...x }) => ({ ...x, location: REPLY })) : out;
 }
 
 export const stripAnnotations = (html: string) => html.replace(/ data-g-[a-z]+="[^"]*"/g, '');
@@ -193,8 +226,9 @@ export const stripAnnotations = (html: string) => html.replace(/ data-g-[a-z]+="
 /** Checks every audience version and merges identical issues, listing which versions each one affects. */
 export function runQa(variants: RenderedVariant[], ctx: PolicyContext): QaReport {
   const merged = new Map<string, QaIssue>(), config: LibraryConfig['qa'] = ctx.library.qa;
+  const shared = variants.length ? checkShared(variants.map((v) => v.doc), ctx) : [];
   for (const v of variants)
-    for (const raw of checkVariant(v, ctx)) {
+    for (const raw of [...checkVariant(v, ctx), ...shared]) {
       const rule = QA_RULES[raw.rule]!, set = config[raw.rule];
       if (set === 'off') continue;
       // Mandatory module updates and removed modules always block.

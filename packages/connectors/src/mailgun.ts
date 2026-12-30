@@ -1,6 +1,6 @@
 import { sha256 } from '@galley/ast';
 import type { Package } from '@galley/compiler';
-import { Client, seg, type Req } from './http.js';
+import { Client, seg, tally, type Req } from './http.js';
 import type { ConnectionConfig, EmailConnector } from './types.js';
 
 const VERSIONS = 40;
@@ -61,5 +61,14 @@ export function mailgun(cfg: ConnectionConfig): EmailConnector {
       const v = (await call(c, { method: 'GET', path: `${at}/${seg(newest.tag)}` })).json?.template?.version, h = typeof v?.headers === 'string' ? (JSON.parse(v.headers) as Record<string, string>) : v?.headers;
       return { name: id, html: String(v?.template ?? '').replace(/\r\n/g, '\n'), ...(h?.Subject ? { subject: String(h.Subject) } : {}) };
     },
+    /** Takes the tag on the messages. Mailgun counts each recipient of a message once. */
+    pullMetrics: (ids) => Promise.all(ids.map(async (id) => {
+      const c = new Client(cfg), is = (attribute: string, value: string) => ({ attribute, comparator: '=', values: [{ value }] });
+      const names = { sent: 'accepted_count', opens: 'unique_opened_count', clicks: 'unique_clicked_count', unsubscribes: 'unsubscribed_count', bounces: 'bounced_count' };
+      const r = await call(c, { method: 'POST', path: '/v1/analytics/metrics', json: { duration: '90d', dimensions: ['tag'], metrics: Object.values(names), filter: { AND: [is('domain', domain), is('tag', id)] } } });
+      const rows = ((r.json?.items ?? []) as { dimensions?: { dimension: string; value: string }[]; metrics: Record<string, unknown> }[]).filter((x) => x.dimensions?.some((d) => d.dimension === 'tag' && d.value.toLowerCase() === id.toLowerCase()));
+      if (!rows.length) throw c.error(404, 'NO_RESULTS', `Mailgun has no messages tagged “${id}” from the last 90 days.`);
+      return tally(c, 'Mailgun', rows.map((x) => x.metrics), names);
+    })),
   };
 }

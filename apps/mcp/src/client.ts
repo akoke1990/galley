@@ -18,7 +18,7 @@ type Query = Record<string, string | number | undefined>;
 
 /** A thin client. Every rule is enforced by the API as the signed-in person; nothing is decided here. */
 export class Api {
-  constructor(readonly baseUrl: string, readonly session: Session) {}
+  constructor(readonly baseUrl: string, readonly session: Session, readonly publicBaseUrl: string = baseUrl) {}
   async request<T = any>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown, query?: Query): Promise<T> {
     const token = await this.session.token();
     if (!token) throw new ApiError(401, 'UNAUTHENTICATED', 'Nobody is signed in.');
@@ -35,10 +35,17 @@ export class Api {
   get = <T = any>(path: string, query?: Query) => this.request<T>('GET', path, undefined, query);
   post = <T = any>(path: string, body: unknown = {}) => this.request<T>('POST', path, body);
   patch = <T = any>(path: string, body: unknown) => this.request<T>('PATCH', path, body);
-  /** Reads a shared render file. Only ever from Galley itself. */
+  /** Reads a shared render file. Only ever from Galley itself (rewriting public API origin to internal when configured). */
   async file(url: string): Promise<Buffer | null> {
-    if (new URL(url).origin !== new URL(this.baseUrl).origin) return null;
-    const r = await fetch(url, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    let u: URL;
+    try { u = new URL(url); } catch { return null; }
+    const internalOrigin = new URL(this.baseUrl).origin;
+    const publicOrigin = new URL(this.publicBaseUrl).origin;
+    if (u.origin !== internalOrigin && u.origin !== publicOrigin) return null;
+    const target = u.origin === publicOrigin && publicOrigin !== internalOrigin
+      ? new URL(`${u.pathname}${u.search}`, this.baseUrl)
+      : u;
+    const r = await fetch(target, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
     return r?.ok ? Buffer.from(await r.arrayBuffer()) : null;
   }
 }

@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { BrandBook, Condition, ElementPatch, LibraryConfig, ModuleDef, elementsOf, instantiate, type SegmentSet } from '@galley/ast';
-import { GalleyError, ROLE_PERMISSIONS, applyOps, assertLibrary, authorize, type Declined, type Op } from '@galley/governance';
+import { GalleyError, ROLE_PERMISSIONS, applyOps, assertLibrary, authorize, can, type Declined, type Op } from '@galley/governance';
 import { LLM_PROVIDERS, LlmError, complete, type LlmConfig } from '@galley/ai';
-import { renderVariant } from '@galley/compiler';
-import { PROVIDERS, hrConnector, mailboxConnector, assetConnector, cmsConnector, emailConnector, reviewConnector, workConnector, type ConnectionConfig } from '@galley/connectors';
+import { lastElementId, renderVariant } from '@galley/compiler';
+import { PROVIDERS, assetConnector, chatConnector, cmsConnector, emailConnector, hrConnector, mailboxConnector, renderVendorConnector, reviewConnector, testSendConnector, verifyConnection, verifyLlmConnection, workConnector, type ConnectionConfig, type LlmVerifyInput } from '@galley/connectors';
 import { PROFILES, SIMULATION_NOTE } from '@galley/renderer';
 import { COOKIE, startSession } from '../auth.js';
 import { checkPassword, encrypt, hashToken } from '../crypto.js';
@@ -14,7 +14,7 @@ import { latestModules, loadLibrary, visibleSegmentSets } from '../services/libr
 import { assertPublicUrl } from '../services/assets.js';
 import { passwordAllowed } from '../services/directory.js';
 import { MCP, McpService, briefReady } from '../services/mcp.js';
-import { loadConnection, toConfig, upstream } from '../services/release.js';
+import { forgetCredentials, loadConnection, reaches, sealConnection, toConfig, upstream } from '../services/release.js';
 import { renderOptions } from '../services/documents.js';
 import { llmConfig } from '../services/settings.js';
 import type { App, Services } from '../server.js';
@@ -70,11 +70,11 @@ export function adminRoutes(app: App, s: Services) {
 
   // ---------- Modules, templates, segments ----------
   const mod = ['Modules and segments'];
-  app.get('/v1/modules', { schema: { tags: mod, summary: 'List modules' } }, async (req) => {
+  app.get('/v1/modules', { schema: { tags: mod, summary: 'List modules', description: 'Number new elements after `last_element_id`. A number from any earlier version still belongs to its old slot in emails that use it.' } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'library.read', 'libraries:read');
     const [rows, used] = await Promise.all([db.select().from(t.modules).where(eq(t.modules.tenantId, a.tenantId)).orderBy(asc(t.modules.key), desc(t.modules.version)), db.select().from(t.libraryModules).innerJoin(t.libraries, eq(t.libraries.id, t.libraryModules.libraryId)).where(eq(t.libraries.tenantId, a.tenantId))]);
     const keys = [...new Set(rows.map((r) => r.key))];
-    return { data: keys.map((k) => { const mine = rows.filter((r) => r.key === k), pub = mine.find((r) => r.status === 'published'), draft = mine.find((r) => r.status === 'draft'); return { key: k, published: pub?.def ?? null, draft: draft?.def ?? null, libraries: used.filter((u) => u.library_modules.moduleKey === k).map((u) => ({ id: u.libraries.id, name: u.libraries.name })) }; }) };
+    return { data: keys.map((k) => { const mine = rows.filter((r) => r.key === k), pub = mine.find((r) => r.status === 'published'), draft = mine.find((r) => r.status === 'draft'); return { key: k, published: pub?.def ?? null, draft: draft?.def ?? null, last_element_id: Math.max(...mine.map((r) => lastElementId(r.def))), libraries: used.filter((u) => u.library_modules.moduleKey === k).map((u) => ({ id: u.libraries.id, name: u.libraries.name })) }; }) };
   });
   /** Spacing must be on the scale, and header pictures must be approved logos, in every Brand Book the module is used with. */
   const assertBrand = async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0], a: Awaited<ReturnType<typeof s.actor>>, def: ModuleDef, more: string[] = []) => {
@@ -147,8 +147,15 @@ export function adminRoutes(app: App, s: Services) {
   app.get('/share/:token/:file', { schema: { hide: true, params: z.object({ token: z.string(), file: z.string().regex(/^(\d+\.png|proof\.pdf)$/) }) } }, async (req, reply) => { const r = await shared(req.params.token), pdf = req.params.file === 'proof.pdf', key = pdf ? r.objectKey : r.items[parseInt(req.params.file)]?.objectKey; if (!key) throw new GalleyError('NOT_FOUND', 'File not found.'); return reply.header('cache-control', 'private, max-age=3600').header('cross-origin-resource-policy', 'cross-origin').type(pdf ? 'application/pdf' : 'image/png').send((await d.storage.get(key)).body); });
 
   // ---------- Connections ----------
-  const hub = new McpService(d), con = ['Settings'], cview = (c: typeof t.connections.$inferSelect) => ({ id: c.id, provider: c.provider, kind: PROVIDERS[c.provider as keyof typeof PROVIDERS]?.kind, name: c.name, base_url: c.baseUrl, sandbox: c.sandbox, library_ids: c.libraryIds, settings: c.settings });
-  app.get('/v1/connections', { schema: { tags: con, summary: 'List connected platforms' } }, async (req) => { const a = await s.actor(req); authorize(a, 'email.read', 'emails:read'); const ready = await briefReady(db, a.tenantId); /* A tool server counts as a work tool once it can get briefs. */ return { data: (await db.select().from(t.connections).where(and(eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).orderBy(asc(t.connections.name))).flatMap((c) => (c.provider !== MCP ? [cview(c)] : ready.has(c.id) ? [{ ...cview(c), kind: 'work' }] : [])) }; });
+  const hub = new McpService(d), con = ['Settings'], cview = (c: typeof t.connections.$inferSelect) => ({ id: c.id, provider: c.provider, kind: PROVIDERS[c.provider as keyof typeof PROVIDERS]?.kind, name: c.name, sandbox: c.sandbox, library_ids: c.libraryIds, results: PROVIDERS[c.provider as keyof typeof PROVIDERS]?.results ?? null }), adminView = (c: typeof t.connections.$inferSelect) => ({ ...cview(c), base_url: c.baseUrl, settings: c.settings });
+  app.get('/v1/connections', { schema: { tags: con, summary: 'List connected platforms' } }, async (req) => {
+    const a = await s.actor(req); authorize(a, 'email.read', 'emails:read');
+    // Everyone sees the platforms they can use. Addresses and settings are for the admins who manage them.
+    const admin = a.via === 'session' && can(a.role, 'settings.manage'), view = admin ? adminView : cview, ready = await briefReady(db, a.tenantId);
+    const rows = await db.select().from(t.connections).where(and(eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).orderBy(asc(t.connections.name));
+    /* A tool server counts as a work tool once it can get briefs. */
+    return { data: rows.filter((c) => admin || reaches(a, c)).flatMap((c) => (c.provider !== MCP ? [view(c)] : ready.has(c.id) ? [{ ...view(c), kind: 'work' }] : [])) };
+  });
   app.get('/v1/providers', { schema: { tags: con, summary: 'List platforms that can be connected' } }, async (req) => { authorize(await s.actor(req), 'settings.manage'); return { data: { connections: Object.values(PROVIDERS), llm: LLM_PROVIDERS } }; });
   app.post('/v1/connections', { schema: { tags: con, summary: 'Connect a platform', body: z.object({ provider: z.string(), name: z.string().min(1).max(100), base_url: z.url(), auth_url: z.url().optional(), credentials: z.record(z.string(), z.string()), settings: z.record(z.string(), z.unknown()).default({}), library_ids: z.array(z.string()).default([]) }) } }, async (req, reply) => {
     const a = await s.actor(req); authorize(a, 'settings.manage'); const b = req.body, p = (Object.hasOwn(PROVIDERS, b.provider) ? PROVIDERS[b.provider as keyof typeof PROVIDERS] : undefined);
@@ -157,21 +164,39 @@ export function adminRoutes(app: App, s: Services) {
     // Only the bundled sandbox may be a local address. Anything else would let the server probe its own network.
     const inSandbox = (u: string) => { const x = new URL(u); return x.origin === new URL(env.SANDBOX_URL).origin && !x.username && !x.password; }, urls = [b.base_url, ...(b.auth_url ? [b.auth_url] : [])], sandbox = urls.every(inSandbox);
     if (!sandbox) for (const u of urls) await assertPublicUrl(u);
-    try { if (p.kind === 'email') emailConnector(cfg); else if (p.kind === 'work') workConnector(cfg); else if (p.kind === 'assets') assetConnector(cfg); else if (p.kind === 'people') hrConnector(cfg); else if (p.kind === 'mailbox') mailboxConnector(cfg); else if (p.kind === 'cms') cmsConnector(cfg); else reviewConnector(cfg); } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
-    return db.transaction(async (tx) => { const [c] = await tx.insert(t.connections).values({ tenantId: a.tenantId, provider: p.id, name: b.name, baseUrl: b.base_url, authUrl: b.auth_url ?? null, credentials: encrypt(JSON.stringify(b.credentials), env.SECRET_KEY), settings: b.settings, sandbox, libraryIds: b.library_ids }).returning(); await audit(tx, a, 'connection.created', { type: 'connection', id: c!.id }, { provider: p.id, name: b.name }); return { data: cview(c!) }; }).then((x) => reply.code(201).send(x));
+    try {
+      if (p.kind === 'email') emailConnector(cfg);
+      else if (p.kind === 'test_send') testSendConnector(cfg);
+      else if (p.kind === 'work') workConnector(cfg);
+      else if (p.kind === 'assets') assetConnector(cfg);
+      else if (p.kind === 'people') hrConnector(cfg);
+      else if (p.kind === 'mailbox') mailboxConnector(cfg);
+      else if (p.kind === 'cms') cmsConnector(cfg);
+      else if (p.kind === 'chat') chatConnector(cfg);
+      else if (p.kind === 'render') renderVendorConnector(cfg);
+      else reviewConnector(cfg);
+    } catch (e) { throw new GalleyError('VALIDATION', (e as Error).message); }
+    const c = await db.transaction(async (tx) => { const [row] = await tx.insert(t.connections).values({ tenantId: a.tenantId, provider: p.id, name: b.name, ...sealConnection(p.id, b.base_url, b.credentials, env.SECRET_KEY), authUrl: b.auth_url ?? null, settings: b.settings, sandbox, libraryIds: b.library_ids }).returning(); await audit(tx, a, 'connection.created', { type: 'connection', id: row!.id }, { provider: p.id, name: b.name }); return row!; });
+    return reply.code(201).send({ data: adminView(c) });
   });
   app.patch('/v1/connections/:id', { schema: { tags: con, summary: 'Rename a connection or change who can use it', params: Id, body: z.object({ name: z.string().min(1).max(100), library_ids: z.array(z.string()) }).partial().strict() } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'settings.manage'); for (const l of req.body.library_ids ?? []) await loadLibrary(db, a, l);
-    return db.transaction(async (tx) => { const [c] = await tx.update(t.connections).set({ ...(req.body.name ? { name: req.body.name } : {}), ...(req.body.library_ids ? { libraryIds: req.body.library_ids } : {}) }).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).returning(); if (!c) throw new GalleyError('NOT_FOUND', 'Connection not found.'); await audit(tx, a, 'connection.updated', { type: 'connection', id: c.id }, { name: c.name, libraries: c.libraryIds }); return { data: cview(c) }; });
+    return db.transaction(async (tx) => { const [c] = await tx.update(t.connections).set({ ...(req.body.name ? { name: req.body.name } : {}), ...(req.body.library_ids ? { libraryIds: req.body.library_ids } : {}) }).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).returning(); if (!c) throw new GalleyError('NOT_FOUND', 'Connection not found.'); await audit(tx, a, 'connection.updated', { type: 'connection', id: c.id }, { name: c.name, libraries: c.libraryIds }); return { data: adminView(c) }; });
   });
   app.delete('/v1/connections/:id', { schema: { tags: con, summary: 'Disconnect a platform and erase its credentials', params: Id } }, async (req) => {
     const a = await s.actor(req); authorize(a, 'settings.manage');
-    const gone = await db.transaction(async (tx) => { const [was] = await tx.select().from(t.connections).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId))).for('update'); const [c] = await tx.update(t.connections).set({ disconnectedAt: new Date(), credentials: '' }).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).returning(); if (!c) throw new GalleyError('NOT_FOUND', 'Connection not found.'); if (c.provider === MCP) await hub.forget(tx, c.id); await audit(tx, a, 'connection.removed', { type: 'connection', id: c.id }, { provider: c.provider, name: c.name }); return was!; });
+    const gone = await db.transaction(async (tx) => { const [was] = await tx.select().from(t.connections).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId))).for('update'); const [c] = await tx.update(t.connections).set({ disconnectedAt: new Date(), ...(was ? forgetCredentials(was) : {}) }).where(and(eq(t.connections.id, req.params.id), eq(t.connections.tenantId, a.tenantId), isNull(t.connections.disconnectedAt))).returning(); if (!c) throw new GalleyError('NOT_FOUND', 'Connection not found.'); if (c.provider === MCP) await hub.forget(tx, c.id); await audit(tx, a, 'connection.removed', { type: 'connection', id: c.id }, { provider: c.provider, name: c.name }); return was!; });
     if (gone.provider === MCP) await hub.revoke(gone);
     return { ok: true };
   });
-  /** A connection limited to some libraries is invisible to people who work only in others. */
-  const reach = async (a: Awaited<ReturnType<typeof s.actor>>, id: string) => { const c = await loadConnection(db, a.tenantId, id); if (c.libraryIds.length && a.libraryIds.length && !c.libraryIds.some((l) => a.libraryIds.includes(l))) throw new GalleyError('NOT_FOUND', 'Connection not found.'); return c; };
+  app.post('/v1/connections/:id/verify', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } }, schema: { tags: con, summary: 'Check that a connected platform answers', description: 'Signs in and makes one request that only reads. `state` is `ok`, `failed` or `not_checked`. `not_checked` means nothing could be learned without posting, sending or paying, and `detail` says how to find out.', params: Id } }, async (req) => {
+    const a = await s.actor(req); authorize(a, 'settings.manage');
+    const conn = await loadConnection(db, a.tenantId, req.params.id);
+    if (conn.provider === MCP) throw new GalleyError('VALIDATION', 'Use the MCP server tools refresh to verify an MCP tool server.');
+    const r = await verifyConnection(toConfig(conn, env.SECRET_KEY));
+    return { data: conn.sandbox && r.ok ? { ...r, detail: `${r.detail} Galley’s own practice server answered, not the real platform.` } : r };
+  });
+  const reach = async (a: Awaited<ReturnType<typeof s.actor>>, id: string) => { const c = await loadConnection(db, a.tenantId, id); if (!reaches(a, c)) throw new GalleyError('NOT_FOUND', 'Connection not found.'); return c; };
   app.get('/v1/connections/:id/assets', { schema: { tags: img, summary: 'Browse a connected picture library', params: Id, querystring: z.object({ path: z.string().max(2000).default('/') }) } }, async (req) => { const a = await s.actor(req); authorize(a, 'image.upload', 'images:write'); const c = await reach(a, req.params.id); try { return { data: await assetConnector(toConfig(c, env.SECRET_KEY)).browse(req.query.path) }; } catch (e) { throw upstream(e); } });
   app.post('/v1/connections/:id/assets/import', { schema: { tags: img, summary: 'Copy a picture from a connected library', params: Id, body: z.object({ path: z.string().min(1).max(2000), alt: z.string().max(250).optional(), email_id: z.string().optional(), approve: z.boolean().default(false) }).strict() } }, async (req, reply) => {
     const a = await s.actor(req), b = req.body; authorize(a, 'image.upload', 'images:write'); if (b.approve) authorize(a, 'brand.manage'); const c = await reach(a, req.params.id);
@@ -191,7 +216,17 @@ export function adminRoutes(app: App, s: Services) {
     await db.transaction(async (tx) => { await tx.insert(t.llmConfigs).values({ tenantId: a.tenantId, ...v }).onConflictDoUpdate({ target: t.llmConfigs.tenantId, set: v }); await audit(tx, a, 'llm.updated', { type: 'settings', id: 'llm' }, { provider: b.provider, model: b.model }); });
     return { ok: true };
   });
-  app.post('/v1/settings/llm/test', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { tags: con, summary: 'Send a short test to the model' } }, async (req) => { const a = await s.actor(req); authorize(a, 'settings.manage'); const cfg: LlmConfig = await llmConfig(d, a.tenantId); if (cfg.provider === 'mock') return { data: { ok: true, message: 'The built-in sample writer is ready.' } }; try { await complete(cfg, { system: 'Reply with JSON.', user: 'Return {"ok":true}.', schema: { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } }, meta: {} }); return { data: { ok: true, message: `${cfg.model} answered.` } }; } catch (e) { if (e instanceof LlmError) return { data: { ok: false, message: e.message } }; throw e; } });
+  app.post('/v1/settings/llm/test', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { tags: con, summary: 'Send a short test to the model' } }, async (req) => { const a = await s.actor(req); authorize(a, 'settings.manage'); const cfg: LlmConfig = await llmConfig(d, a.tenantId); if (cfg.provider === 'mock') return { data: { ok: true, message: 'The built-in sample writer is ready.' } }; try { await complete(cfg, { system: 'Reply with JSON.', user: 'Return {"ok":true}.', schema: { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } }, effort: 'low' }); return { data: { ok: true, message: `${cfg.model} answered.` } }; } catch (e) { if (e instanceof LlmError) return { data: { ok: false, message: e.message } }; throw e; } });
+  app.post('/v1/settings/llm/verify', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { tags: con, summary: 'Ask a model provider about its key and model', description: 'Reads the provider’s model list and writes nothing, so it doesn’t show that the model answers. `POST /v1/settings/llm/test` does.', body: z.object({ provider: z.enum(LLM_PROVIDERS.map((p) => p.id)), model: z.string().min(1).max(200).optional(), base_url: z.url().optional(), api_key: z.string().max(500).optional() }).partial().optional() } }, async (req) => {
+    const a = await s.actor(req); authorize(a, 'settings.manage');
+    const saved = await llmConfig(d, a.tenantId), b = req.body;
+    const provider = (b?.provider ?? saved.provider) as LlmVerifyInput['provider'];
+    const baseUrl = b?.provider ? b.base_url : (b?.base_url ?? saved.baseUrl);
+    const sameTarget = provider === saved.provider && (baseUrl ?? undefined) === (saved.baseUrl ?? undefined);
+    const apiKey = b?.api_key ?? (sameTarget ? saved.apiKey : undefined);
+    const model = b?.model ?? (b?.provider ? undefined : saved.model);
+    return { data: await verifyLlmConnection({ provider, ...(model ? { model } : {}), ...(baseUrl ? { baseUrl } : {}), ...(apiKey ? { apiKey } : {}) }) };
+  });
 
   // ---------- Audit ----------
   const aud = ['Audit'];

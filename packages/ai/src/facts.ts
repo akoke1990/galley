@@ -56,3 +56,28 @@ export function flagsFor(before: string, after: string, sources: string[], lang?
     ...newFacts(before, [after], lang).filter((f) => f.kind !== 'name').map((f): Flag => ({ type: 'dropped', kind: f.kind, text: f.text, message: `The new version leaves out "${f.text}".` })),
   ];
 }
+
+/** Figures by value, each with how it was written. The marks between digits differ by language, so 1,250.50 and 1.250,50 are both 1250.5 here. Dates and times come apart into their numbers. */
+function figures(source: string): Map<string, string> {
+  const out = new Map<string, string>(), text = source.replace(/\{\{[^}]*\}\}|https?:\/\/[^\s)]+/g, ' ').normalize('NFKC').replace(/[٫٬]/g, ',')
+    // Every script keeps its ten digits in order, so a digit's place in its run is its value.
+    .replace(/\p{Nd}/gu, (c) => { const at = c.codePointAt(0)!; let zero = at; while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--; return String((at - zero) % 10); })
+    .replace(/(?<=\d)[ '’](?=\d{3}(?!\d))/g, '');
+  for (const [t] of text.matchAll(/\d(?:[\d.,:]*\d)?/g)) {
+    const n = t.replace(/(?<=\d)[.,](?=\d{3}(?!\d))/g, ''), decimal = /^(\d+)[.,](\d+)$/.exec(n);
+    for (const d of decimal ? [`${decimal[1]}.${decimal[2]}`.replace(/\.?0+$/, '')] : n.replace(/:00(?!\d)/g, '').split(/\D+/)) out.set(d.replace(/^0+(?=\d)/, ''), t);
+  }
+  return out;
+}
+/** Figures a translation adds or leaves out. The facts above are read from English words, so across languages only digits can be compared. */
+export function figureFlags(before: string, after: string): Flag[] {
+  const was = figures(before), now = figures(after), facts = factsIn(before), values = (f: Fact) => f.keys.flatMap((k) => k.slice(2).split('-')), parts = (d: string) => d.split('.').map((x) => String(Number(x)));
+  // "April 15" may become 15.04., "two" may become 2 and "$5k" may become 5.000 without anything being added or lost.
+  const known = (d: string) => was.has(d) || facts.some((f) => parts(d).every((x) => values(f).includes(x)) || values(f).includes(d));
+  const kept = (d: string) => now.has(d) || facts.some((f) => figures(f.text).has(d) && (f.kind === 'date' ? f.keys.some((k) => k.startsWith(`d:${d}-`)) || [...now.keys()].some((n) => parts(n).includes(d)) : values(f).some((v) => now.has(v))));
+  const written = (all: Map<string, string>, fine: (d: string) => boolean) => [...new Set([...all].filter(([d]) => !fine(d)).map(([, t]) => t))];
+  return [
+    ...written(now, known).map((text): Flag => ({ type: 'added', kind: 'number', text, message: `"${text}" is not in the source. Check it before you accept.` })),
+    ...written(was, kept).map((text): Flag => ({ type: 'dropped', kind: 'number', text, message: `The translation may have dropped "${text}".` })),
+  ];
+}

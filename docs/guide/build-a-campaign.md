@@ -27,12 +27,13 @@ Always check facts, dates and numbers against your brief. The rules catch forbid
 ![The builder, with sections on the left, the email in the middle and settings on the right](../../apps/web/public/help-images/builder.png)
 
 - **Change words:** double-click them on the page and type. Press `Cmd` or `Ctrl` + `Enter` to save.
+- **Use someone's name:** select the text, then **Insert merge tag** in the panel. It also has unsubscribe and view-in-browser links.
 - **Change anything else:** select it, then use the panel on the right. This is where you set colors, links, pictures and spacing.
 - **Add a section:** select **Add a section** and choose one.
 - **Move a section:** drag it in the list on the left, or select it and press `Alt` with an arrow key.
 - **Set the subject and preheader:** select **Email settings** above the section list. On a landing page it is called **Page settings**, and you set the title there.
 
-Galley saves each change as you make it. **Undo** and **Redo** are at the top of the page.
+Galley saves each change as you make it. **Undo** and **Redo** are at the top of the page. Two people can work on the same campaign, and Galley asks which words to keep only if you both changed the same ones.
 
 ## When a change is refused
 

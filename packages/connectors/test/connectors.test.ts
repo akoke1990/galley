@@ -138,6 +138,10 @@ describe('transport', () => {
     await post('/_fault/braze', limited('600'));
     expect(await fails(emailConnector(cfg('braze')).read('x'))).toMatchObject({ status: 429 });
   });
+  it('does not call it a deploy when the platform won’t say what it saved', async () => {
+    await post('/_fault/braze', { status: 201, body: { message: 'success' } });
+    expect(await fails(emailConnector(cfg('braze')).deploy({ name: 'No ID', package: pkg('braze') }))).toMatchObject({ vendorCode: 'NO_ID' });
+  });
   it('times out', async () => {
     await post('/_fault/braze', { status: 200, delayMs: 400 });
     expect(await fails(emailConnector(cfg('braze', { settings: { timeoutMs: 100 } })).read('x'))).toMatchObject({ vendorCode: 'TIMEOUT' });

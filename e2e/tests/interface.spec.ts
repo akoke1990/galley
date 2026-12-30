@@ -2,7 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'; import type { Page } from '@p
 /** The behaviour the open source parts bring, and the promise that nothing lies over the page. */
 async function axe(p: Page, state: string) { await p.waitForTimeout(500); const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze(); expect([state, r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)]).toEqual([state, []]); }
 async function make(p: Page, name: string) { const o = { headers: { origin: WEB } }, libs = (await (await p.request.get('/api/v1/libraries')).json()).data, lib = (await (await p.request.get(`/api/v1/libraries/${libs.find((l: { key: string }) => l.key === 'wealth_management').id}`)).json()).data; const r = await p.request.post('/api/v1/emails', { ...o, data: { name, template_id: lib.templates.find((t: { name: string }) => t.name === 'Client invitation').id } }); expect(r.status()).toBe(201); return (await r.json()).data.email.id as string; }
-const seeded = async (p: Page) => ((await (await p.request.get('/api/v1/emails?page_size=50')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Year-end planning review')!.id;
+const seeded = async (p: Page) => ((await (await p.request.get('/api/v1/emails?q=Year-end%20planning%20review')).json()).data as { id: string; name: string }[]).find((e) => e.name === 'Year-end planning review')!.id;
 const wide = (p: Page) => p.evaluate(() => Math.max(0, document.documentElement.scrollWidth - innerWidth));
 
 test('a list works from the keyboard, and gives focus back', async ({ as }) => {

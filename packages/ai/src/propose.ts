@@ -3,8 +3,7 @@ import { GalleyError, locked, type Declined, type PolicyContext } from '@galley/
 import { flagsFor, newFacts, type Flag } from './facts.js';
 import type { LlmConfig } from './gateway.js';
 import { docLinks, docText, elementAt, opFor, placesOf, writeOp, type Place, type PlaceView, type Target } from './places.js';
-import { EDITS_SCHEMA, Edits, MAX_CHANGES, SOURCE_RULE, STYLE_PROPERTIES, Workspace, ask, brandRules, fence, offVoice, softly, tryWith, writerOf, type AiOp, type Change, type Refusal, type Round, type TryOp, type Writer } from './workspace.js';
-import { MAX_ROUNDS } from './draft.js';
+import { EDITS_SCHEMA, Edits, MAX_CHANGES, MAX_ROUNDS, SOURCE_RULE, STYLE_PROPERTIES, Workspace, ask, brandRules, fence, offVoice, softly, tryWith, writerOf, type AiOp, type Change, type Refusal, type Round, type TryOp, type Writer } from './workspace.js';
 
 export interface Proposal { changes: Change[]; doc: Doc; refused: Refusal[]; cannot: string[]; rounds: Round[]; writer: Writer }
 export interface Common { brief?: string; tryOp?: TryOp; signal?: AbortSignal }
@@ -26,19 +25,29 @@ export function guardOf(doc: Doc, sources: string[]): CopyGuard {
   const text = [docText(doc), ...sources];
   return { links: new Set([...docLinks(doc), ...sources.flatMap((s) => s.match(/https:\/\/[^\s)<>"']+/g) ?? []).map((u) => u.replace(/[.,;]+$/, ''))]), tags: new Set(['first_name', ...tagsIn(JSON.stringify(doc)), ...sources.flatMap(tagsIn)]), sources: text, own: true, lang: doc.lang };
 }
+/** Destinations and personalization AI may not add. */
+export function strays(g: CopyGuard, text: string, links: string[], path: string): Declined[] {
+  const link = links.find((u) => !g.links.has(u)), tag = tagsIn(text).find((x) => !g.tags.has(x));
+  return [...(link ? [refuse('link-not-offered', `The link to ${link.slice(0, 200)} is not in this email. AI can't add new destinations.`, path)] : []), ...(tag ? [refuse('tag-not-offered', `"{{${tag.slice(0, 60)}}}" is not used in this email. AI can't add new personalization.`, path)] : [])];
+}
+/** Destinations and personalization a translation has to carry over. */
+export function lost(before: { text: string; links: string[] }, after: { text: string; links: string[] }, path: string): Declined[] {
+  const kept = tagsIn(after.text), link = before.links.find((u) => !after.links.includes(u)), tag = tagsIn(before.text).find((x) => !kept.includes(x));
+  return [...(link ? [refuse('link-removed', `Keep the link to ${link.slice(0, 200)}.`, path)] : []), ...(tag ? [refuse('dropped-fact', `Keep the personalization "{{${tag.slice(0, 60)}}}".`, path)] : [])];
+}
 /** Tries one piece of copy. `strict` refuses new facts outright; otherwise they come back once, then are kept and flagged. */
 export async function tryCopy(ws: Workspace, ctx: PolicyContext, g: CopyGuard, p: Place, text: string, o: { first: boolean; strict?: boolean; dropped?: boolean; reason: string; requires?: string[]; check?: (w: ReturnType<typeof writeOp>) => Declined[] }): Promise<{ declined: Declined[]; same: boolean; flags: Flag[]; after: string }> {
   const w = writeOp(p, text), back = (declined: Declined[]) => ({ declined, same: false, flags: [], after: w.after });
   if (!text.trim()) return back([refuse('empty', 'No copy was returned.', p.ref)]);
   if (text.length > 5000) return back([refuse('max-chars', 'That is far more copy than fits here.', p.ref)]);
-  const link = w.links.after.find((u) => !g.links.has(u)); if (link) return back([refuse('link-not-offered', `The link to ${link.slice(0, 200)} is not in this email. AI can't add new destinations.`, p.ref)]);
-  const tag = tagsIn(text).find((x) => !g.tags.has(x)); if (tag) return back([refuse('tag-not-offered', `"{{${tag.slice(0, 60)}}}" is not used in this email. AI can't add new personalization.`, p.ref)]);
+  const stray = strays(g, text, w.links.after, p.ref); if (stray.length) return back(stray);
+  // Unsubscribe and the like. Whoever asked for shorter copy didn't ask to lose them.
+  const needed = w.links.before.find((u) => /\{\{\s*system\./.test(u) && !w.links.after.includes(u)); if (needed) return back([refuse('link-removed', `Keep the link to ${needed.slice(0, 200)}.`, p.ref)]);
   if (w.before === w.after && JSON.stringify(w.op) === JSON.stringify(writeOp(p, p.view.current).op)) return { declined: [], same: true, flags: [], after: w.after };
-  const flags = flagsFor(g.own ? w.before : p.view.base ?? w.before, w.after, g.own ? [...g.sources, p.view.current] : g.sources, g.lang), added = flags.filter((f) => f.type === 'added');
-  const early = [...(o.check?.(w) ?? []), ...(added.length && (o.strict || o.first) ? added.map((f) => refuse('new-fact', `"${f.text}" is not in the original copy or the brief. Remove it.`, p.ref)) : []), ...(o.first && o.dropped ? flags.filter((f) => f.type === 'dropped').map((f) => refuse('dropped-fact', `Keep "${f.text}".`, p.ref)) : []), ...(o.first ? offVoice(w.after, ctx) : [])];
-  // Say everything that is wrong at once, so one more try can fix all of it.
-  if (early.length) return back([...await ws.test(w.op), ...early]);
-  const declined = await ws.attempt({ key: p.ref, kind: p.field === 'setting' ? 'setting' : p.dynamicId ? 'audience' : 'copy', target: p.target, before: w.before, after: w.after, reason: o.reason, op: w.op, requires: o.requires ?? [], flags, notes: w.notes });
+  const flags = flagsFor(g.own ? w.before : p.view.base ?? w.before, w.after, g.own ? [...g.sources, p.view.current] : g.sources, g.lang), tone = offVoice(w.after, ctx);
+  const added = flags.filter((f) => f.type === 'added').map((f) => refuse('new-fact', `"${f.text}" is not in the original copy or the brief. Remove it.`, p.ref)), dropped = o.dropped ? flags.filter((f) => f.type === 'dropped').map((f) => refuse('dropped-fact', `Keep "${f.text}".`, p.ref)) : [];
+  const declined = await ws.offer({ key: p.ref, kind: p.field === 'setting' ? 'setting' : p.dynamicId ? 'audience' : 'copy', target: p.target, before: w.before, after: w.after, reason: o.reason, op: w.op, requires: o.requires ?? [], flags, notes: [...w.notes, ...tone.map((d) => d.message)] },
+    [...(o.check?.(w) ?? []), ...(o.strict ? added : [])], o.first ? [...(o.strict ? [] : added), ...dropped, ...tone] : []);
   return { declined, same: false, flags, after: w.after };
 }
 /** Names what a suggestion pointed at when it was not on offer. Locked content gets the lock's own message. */

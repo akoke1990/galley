@@ -1,0 +1,217 @@
+# Galley v3 — Production Caddy v2 Reverse Proxy
+#
+# Automatic HTTPS via ACME (Let's Encrypt / ZeroSSL) using PUBLIC_DOMAIN and ACME_EMAIL.
+# All backend containers (web, api, mcp, relay, postgres, redis, objects) stay on
+# private Docker networks with zero direct internet exposure.
+#
+# For air-gapped or private-PKI deployments, add `tls internal` or
+# `tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem` inside the site block.
+
+{
+	email {$ACME_EMAIL}
+	servers {
+		protocols h1 h2 h3
+	}
+
+	# Requests and errors both go through this logger, so one filter covers both.
+	# Share, upload and guest review links let in whoever has them, and sign-in codes arrive after the "?",
+	# so none of those are written down. The headers repeat them (Referer, Location) and are left out.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp `(/(?:share|review-guest|ext-review|u|oauth/device)/)[^/?]+|\?.*|[a-z]{3}_[\w-]{20,}` `$1[hidden]`
+				request>headers delete
+				resp_headers delete
+				headers delete
+			}
+		}
+	}
+}
+
+{$PUBLIC_DOMAIN} {
+	# Writes down every request. The logger above decides what is kept.
+	log
+
+	# Bounded request size (supports 20k-row CSV imports and multi-file image/brief uploads).
+	request_body {
+		max_size 50MB
+	}
+
+	# Baseline security headers applied to every response.
+	# `?` sets a default without overwriting stricter route-specific headers from upstream.
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# -------------------------------------------------------------------------
+	# 1. Health check (load balancers / uptime monitors)
+	# -------------------------------------------------------------------------
+	handle /health {
+		reverse_proxy api:4710
+	}
+
+	# -------------------------------------------------------------------------
+	# 2. Well-known root discovery endpoints (MUST live at domain root)
+	# -------------------------------------------------------------------------
+	# Required at the API host root for Classic Outlook on Windows event-based add-ins.
+	handle /.well-known/microsoft-officeaddins-allowed.json {
+		encode zstd gzip
+		reverse_proxy api:4710
+	}
+
+	# OAuth 2.1 Authorization Server Metadata (RFC 8414) — canonical API metadata.
+	handle /.well-known/oauth-authorization-server {
+		encode zstd gzip
+		reverse_proxy api:4710
+	}
+
+	# OAuth 2.1 Protected Resource Metadata (RFC 9728) — MCP server discovery.
+	@mcp_well_known path /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/*
+	handle @mcp_well_known {
+		encode zstd gzip
+		reverse_proxy mcp:4720
+	}
+
+	# -------------------------------------------------------------------------
+	# 3. MCP Streamable HTTP + SSE endpoint (/mcp)
+	# -------------------------------------------------------------------------
+	# No response compression and immediate flushing so SSE notifications stream cleanly.
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		header Cache-Control "no-cache, no-transform"
+		header X-Accel-Buffering "no"
+		reverse_proxy mcp:4720 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	# -------------------------------------------------------------------------
+	# 4. Same-origin Web -> API proxy (/api/*) with SSE streaming support
+	# -------------------------------------------------------------------------
+	# Strips /api prefix and forwards directly to api:4710 (preserving cookies,
+	# Origin checks, upstream iframe sandbox CSP on /v1/emails/:id/html, and SSE).
+	handle_path /api/* {
+		header ?Content-Security-Policy "default-src 'none'; frame-ancestors 'self'"
+
+		@api_sse {
+			header Accept *text/event-stream*
+		}
+		handle @api_sse {
+			header Cache-Control "no-cache, no-transform"
+			header X-Accel-Buffering "no"
+			reverse_proxy api:4710 {
+				flush_interval -1
+				transport http {
+					read_timeout 0
+					write_timeout 0
+				}
+			}
+		}
+
+		handle {
+			encode zstd gzip
+			header X-Accel-Buffering "no"
+			reverse_proxy api:4710 {
+				flush_interval -1
+				transport http {
+					read_timeout 0
+					write_timeout 0
+				}
+			}
+		}
+	}
+
+	# -------------------------------------------------------------------------
+	# 5. Direct API endpoints (/v1/*, /oauth/*, /scim/*)
+	# -------------------------------------------------------------------------
+	# Used by OAuth 2.1 clients, Figma plugin, SCIM 2.0 (Entra ID / Okta),
+	# CLI/automation scripts (including audit head anchoring), and SSE streams.
+	@direct_api path /v1/* /oauth/* /scim/*
+	handle @direct_api {
+		header ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+
+		@direct_sse {
+			header Accept *text/event-stream*
+		}
+		handle @direct_sse {
+			header Cache-Control "no-cache, no-transform"
+			header X-Accel-Buffering "no"
+			reverse_proxy api:4710 {
+				flush_interval -1
+				transport http {
+					read_timeout 0
+					write_timeout 0
+				}
+			}
+		}
+
+		handle {
+			encode zstd gzip
+			header X-Accel-Buffering "no"
+			reverse_proxy api:4710 {
+				flush_interval -1
+				transport http {
+					read_timeout 0
+					write_timeout 0
+				}
+			}
+		}
+	}
+
+	# -------------------------------------------------------------------------
+	# 6. Public signature & media delivery endpoints (/b/*, /a/*, /u/*, /share/*/*)
+	# -------------------------------------------------------------------------
+	# Hosted dynamic signature banners (/b/:id/image, /b/:id/click) and immutable assets (/a/:id).
+	@public_media path /b/* /a/*
+	handle @public_media {
+		reverse_proxy api:4710
+	}
+
+	# Single-use assistant image upload form (/u/:token).
+	@upload_link path /u/*
+	handle @upload_link {
+		header X-Frame-Options "DENY"
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+		reverse_proxy api:4710
+	}
+
+	# Shared render proof files (/share/:token/0.png, /share/:token/proof.pdf) -> API.
+	# Note: /share/:token (1 path segment) falls through to Web's Next.js proof viewer page.
+	@share_artifact path_regexp ^/share/[^/]+/(proof\.pdf|[0-9]+\.png)$
+	handle @share_artifact {
+		reverse_proxy api:4710
+	}
+
+	# -------------------------------------------------------------------------
+	# 7. Outlook Add-in runtime (/outlook/*)
+	# -------------------------------------------------------------------------
+	# Outlook Web / New Outlook loads run.html in an Office iframe and pulls office.js
+	# from Microsoft CDN + acquires tokens from login.microsoftonline.com.
+	# Do NOT set X-Frame-Options: DENY on /outlook/*.
+	@outlook path /outlook/*
+	handle @outlook {
+		header Content-Security-Policy "default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; connect-src 'self' https://login.microsoftonline.com; img-src 'self' data:; frame-ancestors https://*.office.com https://*.office365.com https://*.outlook.com https://outlook.live.com https://outlook.cloud.microsoft"
+		encode zstd gzip
+		reverse_proxy api:4710
+	}
+
+	# -------------------------------------------------------------------------
+	# 8. Galley Next.js Web Application (default fallback)
+	# -------------------------------------------------------------------------
+	handle {
+		header X-Frame-Options "DENY"
+		header ?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		encode zstd gzip
+		reverse_proxy web:4700
+	}
+}

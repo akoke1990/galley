@@ -24,7 +24,17 @@ Common ones:
 
 Under **Render lab** on the Checks page, tick the mail programs and select **Run render test**. You can share the results with a link that works for 30 days without signing in.
 
-These pictures are simulated. They catch many problems, but they aren't proof of a real inbox. Send yourself a test from your email platform before a big campaign.
+These pictures are simulated. They catch many problems, but they aren't proof of a real inbox. Send a test before a big campaign.
+
+## Send a test
+
+Under **Send test email**, enter who should get it. A test can go only to people with a Galley account and to addresses at your company's own domains. The result says whether the provider accepted it. It can still land in spam, so check the inbox.
+
+## Read the text version
+
+Some inboxes show plain text instead of the designed email. Galley writes that text for you. To read or change it, open **Text version** at the bottom of the Checks page.
+
+Your own text follows the same rules as the email, and it needs the required disclaimers and the unsubscribe tag. It doesn't change when the email does, so read it again after an edit, or choose **Use Galley's version**.
 
 ## Make a file for Legal
 
@@ -49,8 +59,16 @@ When every step is approved, open **Release**.
 - **Landing page:** choose a **Website**, then **Save as a draft page**.
 - **Do it by hand:** download the file under **Export files**.
 
-**Galley never sends email or publishes pages.** It delivers a draft. You choose the recipients and send it from your email platform, or publish it on your website.
+**Galley never emails your customers or publishes pages.** It delivers a draft. You choose the recipients and send it from your email platform, or publish it on your website.
 
 If you download the file, look for merge codes where names should go. Send yourself a test to make sure real names appear.
 
 If **Release** is locked, the page lists what's missing. See [Fix a problem](fix-a-problem.md#i-cant-release-it).
+
+## Keep the approval record
+
+On **Release**, **Download record (ZIP)** saves who approved this version and when, what the checks found, and the pages reviewers saw. It's there once every step is approved.
+
+**Download it when you release.** A later change to the Brand Book or the library's rules can stop Galley making one.
+
+If someone hands you a record, choose **Check a record** in the same place. Galley says whether your workspace issued it, whether anyone changed it, and whether the approval still stands.
