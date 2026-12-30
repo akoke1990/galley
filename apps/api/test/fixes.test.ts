@@ -27,6 +27,16 @@ it('a Brand Book change after approval blocks release until a new review', async
   expect((await marketer('POST', `/v1/emails/${id}/review`, { save_version: mail.save_version })).body.data.status).toBe('open');
   expect((await marketer('GET', `/v1/emails/${id}`)).body.data.status).toBe('in_review');
 });
+it('a dropped database connection fails only what was using it, and never stops the server', async () => {
+  // The way a database restart looks from here: every connection goes at once, idle or halfway through a change.
+  const cut = () => w.pool.query('select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()');
+  const name = async () => (await w.d.db.select({ name: t.tenants.name }).from(t.tenants).where(eq(t.tenants.id, w.seeded.tenantId)))[0]!.name, before = await name();
+  const halfway = w.d.db.transaction(async (tx) => { await tx.update(t.tenants).set({ name: 'Half a change' }).where(eq(t.tenants.id, w.seeded.tenantId)); await cut(); await new Promise((r) => setTimeout(r, 50)); await tx.select().from(t.tenants).limit(1); });
+  await expect(halfway).rejects.toThrow();
+  await Promise.all([1, 2, 3].map(() => w.pool.query('select pg_sleep(0.02)'))); await cut(); await new Promise((r) => setTimeout(r, 50));
+  expect(await name()).toBe(before);
+  expect((await admin('GET', '/v1/libraries')).status).toBe(200);
+});
 it('exporting an unknown audience is an error, not the default audience', async () => {
   const id = w.seeded.emails.deposit;
   expect((await retail('GET', `/v1/emails/${id}/export?format=html&variant=nope`)).status).toBe(404);
