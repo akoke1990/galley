@@ -53,8 +53,17 @@ test('a phone reaches the section actions and the campaign details', async ({ as
 });
 test('text formatting on a phone stays inside the page', async ({ as }) => {
   const p = await as('marketer'), id = await make(p, 'Phone formatting'); await p.setViewportSize({ width: 390, height: 844 }); await p.goto(`/emails/${id}`); await canvas(p).locator('h1').dblclick(); const bar = p.getByRole('toolbar', { name: 'Text formatting' }); await expect(bar).toBeVisible(); expect(await wide(p)).toBe(0); const b = (await bar.boundingBox())!; expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x + b.width).toBeLessThanOrEqual(390);
-  // Low on the screen, the page moves up to clear the Ask bar. The formatting has to end up below the app's own bar.
-  await p.keyboard.press('Escape'); const h = canvas(p).locator('h1'), at = (await h.boundingBox())!; await p.evaluate((d) => scrollBy({ top: d, behavior: 'instant' }), at.y - 640); const to = (await h.boundingBox())!; await p.mouse.dblclick(to.x + 40, to.y + 15, { delay: 90 }); await expect(bar).toBeVisible(); await p.waitForTimeout(1400); expect((await bar.boundingBox())!.y).toBeGreaterThanOrEqual(64);
+});
+test('the page holds still until someone has finished clicking', async ({ as }) => {
+  const p = await as('marketer'), id = await make(p, 'Holds still'), h = canvas(p).locator('h1'), bar = p.getByRole('toolbar', { name: 'Text formatting' }), top = async () => (await h.boundingBox())!.y; await p.setViewportSize({ width: 390, height: 844 });
+  // Low on a phone's screen, a chosen headline moves up to clear the Ask bar. One click asks for that, and a double-click right after it must not miss because of it.
+  for (const first of [true, false]) {
+    await p.goto(`/emails/${id}`); const at = (await h.boundingBox())!, x = at.x + 40, y = at.y + 15; expect(at.y).toBeGreaterThan(560);
+    if (first) { await p.mouse.click(x, y); await p.waitForTimeout(400); }
+    await p.mouse.click(x, y); await p.waitForTimeout(250); await p.mouse.down({ clickCount: 2 }); await p.waitForTimeout(90); await p.mouse.up({ clickCount: 2 }); await expect(bar).toBeVisible();
+    // Then it moves, and the formatting ends up below the app's own bar.
+    await expect.poll(top).toBeLessThan(at.y - 200); await p.waitForTimeout(600); expect((await bar.boundingBox())!.y).toBeGreaterThanOrEqual(64);
+  }
 });
 test('a reader without editing rights can open the details but not change them', async ({ as }) => {
   const p = await as('viewer'); await p.goto(`/emails/${await seeded(p)}`); await p.getByRole('button', { name: 'Details', exact: true }).click(); const d = p.getByRole('dialog'); await expect(d.getByTestId('content-hash')).toBeVisible(); await expect(d.getByRole('textbox')).toHaveCount(0);

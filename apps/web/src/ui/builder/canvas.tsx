@@ -55,6 +55,8 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
   useEffect(() => { paint(); return text?.subscribe(paint); }, [text, paint]);
   useEffect(() => () => { clearTimeout(thaw.current); const e = edit.current; edit.current = null; if (e) e.text.send(e.at); }, []);
   const seen = useRef(''), picked = useRef('');
+  // A move the page still has to make. It waits for half a second after the last press, and is dropped when someone scrolls by hand.
+  const due = useRef<{ go: () => void; timer?: ReturnType<typeof setTimeout> }>(undefined), hold = useCallback(() => clearTimeout(due.current?.timer), []), wait = useCallback(() => { hold(); const d = due.current; if (d) d.timer = setTimeout(() => { due.current = undefined; d.go(); }, 560); }, [hold]);
   const ready = useCallback(() => {
     const d = frame.current?.contentDocument; if (!d) return; stop.current?.(); setEditing(null); linking.current = false; savedRange.current = null; cells.current.clear(); const open = edit.current; edit.current = null; if (open) open.text.send(open.at);
     const at = (t: EventTarget | null): Sel | null => { const n = t as HTMLElement | null, e = n?.closest?.<HTMLElement>('[data-g-el]'), m = n?.closest?.<HTMLElement>('[data-g-mod]'); return m ? { moduleId: Number(m.dataset.gMod), ...(e ? { elementId: Number(e.dataset.gEl!.split(':')[1]) } : {}) } : null; };
@@ -77,6 +79,7 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
       cell.addEventListener('input', input); cell.addEventListener('keydown', key); cell.addEventListener('paste', paste); cell.addEventListener('blur', blur);
       cell.focus(); caret(d, cell, e as MouseEvent); d.execCommand('defaultParagraphSeparator', false, 'p'); const r = cell.getBoundingClientRect(); setEditing({ top: r.top, left: r.left }); measure();
     };
+    d.addEventListener('pointerdown', hold); d.addEventListener('pointerup', wait); d.addEventListener('pointercancel', () => { hold(); due.current = undefined; });
     d.addEventListener('click', click); d.addEventListener('dblclick', dbl); d.addEventListener('submit', (e) => e.preventDefault());
     d.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true })); return; } if (!(e.target as HTMLElement).closest?.('[contenteditable],input,textarea,select')) cb.current.onKey?.(e); }); if (cb.current.onSelect) { d.addEventListener('mouseover', (e) => setOver(at(e.target)?.moduleId ?? null)); d.documentElement.addEventListener('mouseleave', () => setOver(null)); }
     const ro = new ResizeObserver(measure); for (const c of d.body.children) ro.observe(c); for (const i of d.images) i.addEventListener('load', measure); stop.current = () => ro.disconnect(); paint(); measure(); cb.current.onDoc?.(d);
@@ -84,7 +87,7 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
     const now = [...d.querySelectorAll<HTMLElement>('[data-g-mod]')].map((m) => ({ id: Number(m.dataset.gMod), top: m.getBoundingClientRect().top })), was = tops.current; tops.current = { width: innerWidth && d.documentElement.clientWidth, at: new Map(now.map((x) => [x.id, x.top])) };
     if (!was && cb.current.onSet) { const done = cb.current.onSet; if (calm()) done(); else void Promise.allSettled(assemble(d).map((a) => a.finished)).then(() => { measure(); done(); }); }
     else if (was && was.width === tops.current.width && !calm()) { setLanded(settle(d, was.at, now)); setTimeout(measure, 260); }
-  }, [measure, paint, touch]);
+  }, [measure, paint, touch, hold, wait]);
   useEffect(() => () => stop.current?.(), []); useEffect(() => { const t = setTimeout(measure, 60); return () => clearTimeout(t); }, [width, measure, drawn]);
   const quotes = marks.flatMap((m) => (m.quote && m.elementId ? [{ at: { moduleId: m.moduleId, elementId: m.elementId }, quote: m.quote }] : [])), quoted = JSON.stringify(quotes); const [lines, setLines] = useState<Record<string, number>>({}); useEffect(() => { const d = frame.current?.contentDocument; if (!d?.body || (quoted === '[]' && !d.getElementById('g-quote'))) return; const next = underline(d, JSON.parse(quoted) as typeof quotes); setLines((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next)); }, [quoted, rects]);
   const run = (c: string, v?: string) => frame.current?.contentDocument?.execCommand(c, false, v), src = dark ? page.replaceAll('(prefers-color-scheme:dark)', 'all') : page;
@@ -144,8 +147,8 @@ export function Canvas({ html, width, dark, selected, onSelect, marks = [], drop
   useEffect(() => {
     if (!want || !to || seen.current === want) { if (!want) seen.current = ''; return; } seen.current = want;
     const show = () => { const f = frame.current?.getBoundingClientRect(); if (!f || seen.current !== want) return; const top = f.top + to.top * k, { roof, floor } = clear(); if ((words ? top < roof + (innerWidth < 1024 ? 52 : 12) : top + to.height * k < roof + 48) || top > floor - 72) scrollBy({ top: top - roof - 64, behavior: calm() ? 'auto' : 'smooth' }); };
-    if (picked.current === want) setTimeout(show, 560); else show(); picked.current = '';
-  }, [want, to, words, k]);
+    hold(); due.current = undefined; if (picked.current === want) { due.current = { go: show }; wait(); } else show(); picked.current = '';
+  }, [want, to, words, k, hold, wait]);
   // Only the page's own margin is free on a narrow screen, so there the actions fold into one button on its edge.
   const tight = !!space && (space - width * k) / 2 < 4 && innerWidth < 640, bar = 'flex items-center gap-0.5 rounded-xl bg-sheet p-1 shadow-lift motion-safe:animate-pop';
   return <div ref={room} className="w-full"><div className={`paper relative mx-auto ${className}`} style={{ width: width * k, height: height * k }} data-testid="canvas">
